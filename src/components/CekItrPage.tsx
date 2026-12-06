@@ -1,0 +1,4296 @@
+import React, { useState, useEffect, useRef } from 'react';
+import L from 'leaflet';
+import 'leaflet/dist/leaflet.css';
+import {
+  KECAMATAN_BONE_BOLANGO,
+  KecamatanBoneBolango
+} from '../data/boneBolangoKecamatan';
+import { soundEffects } from '../utils/audio';
+import {
+  AturanZonasiItem,
+  PolaRuangClassifiedResult,
+  aturanZonasi,
+  getAturanZonasi,
+  classifyPolaRuangFeature,
+  findMatchingKecamatanPreset,
+  extractAdminFeatureProps,
+  toDMS
+} from '../utils/spatialRules';
+import {
+  KETENTUAN_PEMANFAATAN_RTRW_CSV_DATA,
+  RtrwKetentuanRow,
+  parseKetentuanPemanfaatanCsv,
+  getKetentuanPemanfaatanForRtrwZone
+} from '../utils/ketentuanPemanfaatanRtrw';
+export {
+  aturanZonasi,
+  getAturanZonasi,
+  classifyPolaRuangFeature
+};
+export type { AturanZonasiItem, PolaRuangClassifiedResult };
+import {
+  ArrowLeft,
+  Compass,
+  CheckCircle2,
+  AlertTriangle,
+  XCircle,
+  Printer,
+  ChevronRight,
+  X,
+  Layers,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  Navigation,
+  Map as MapIcon,
+  Landmark,
+  Trees,
+  Network,
+  Maximize2,
+  Minimize2,
+  Plus,
+  Minus,
+  MapPin,
+  Ruler,
+  RotateCcw,
+  Home,
+  UploadCloud,
+  FileCheck,
+  Sliders,
+  Check,
+  Search,
+  BookOpen,
+  FolderTree,
+  Sparkles,
+  LocateFixed,
+  Info
+} from 'lucide-react';
+
+interface CekItrPageProps {
+  onBackToHome: () => void;
+  onOpenKkprCalc: (zoneCode?: string) => void;
+}
+
+export type DrawerTab = 'basemap' | 'legenda' | 'layer' | 'tematik';
+export type MapTheme = 'administrasi' | 'pola_ruang' | 'struktur_ruang';
+
+// Konfigurasi sumber <iframe> Ketentuan ITBX per sub-layer RDTR
+const RDTR_ITBX_IFRAME_CONFIG = {
+  pwjKta: {
+    title: 'Ketentuan ITBX — RDTR Perkotaan Purworejo-Kutoarjo',
+    subtitle: 'Matriks Kegiatan dan Ketentuan Pemanfaatan Ruang (ITBX)',
+    src: '/ITBX_Purworejo_Kutoarjo.html?embed=1',
+  },
+  borderYia: {
+    title: 'Ketentuan ITBX — RDTR Perbatasan Sekitar YIA',
+    subtitle: 'Matriks Kegiatan dan Ketentuan Pemanfaatan Ruang (ITBX)',
+    src: '/ITBX_Perbatasan_YIA.html?embed=1',
+  },
+} as const;
+
+
+interface ClickedItrResult {
+  lat: number;
+  lng: number;
+  desaName?: string;
+  kecamatanName: string;
+  kodeWilayah?: string;
+  luasKm2?: number;
+  zoneCode: string;
+  zoneName: string;
+  category: string;
+  status: 'SESUAI' | 'BERSYARAT' | 'TIDAK_DIIZINKAN';
+  statusLabel: string;
+  kdbMax: number;
+  klbMax: number;
+  kdhMin: number;
+  gsbMin: number;
+  description: string;
+  permitRecommendations: string[];
+  aturan?: AturanZonasiItem;
+  polygonProps?: any;
+  isOutsideBoneBolango?: boolean;
+  sourceLayer?: string;
+}
+
+// 16 Kecamatan Kabupaten Purworejo (Perda No. 10 Tahun 2021 tentang RTRW 2021–2041)
+export interface LegendKecamatanItem {
+  name: string;
+  codeName: string;
+  colorHex: string;
+  colorLabel: string;
+}
+
+export const RTRW_HAL_106_KECAMATAN_COLORS: LegendKecamatanItem[] = [
+  { name: 'Kec. Purworejo', codeName: 'Purworejo', colorHex: '#FFB6C1', colorLabel: 'Merah Muda/Pink Pastel' },
+  { name: 'Kec. Kutoarjo', codeName: 'Kutoarjo', colorHex: '#FA8072', colorLabel: 'Merah Bata Muda/Salmon' },
+  { name: 'Kec. Banyuurip', codeName: 'Banyuurip', colorHex: '#D4E157', colorLabel: 'Hijau Lime' },
+  { name: 'Kec. Bayan', codeName: 'Bayan', colorHex: '#AFEEEE', colorLabel: 'Hijau Tosca Muda' },
+  { name: 'Kec. Grabag', codeName: 'Grabag', colorHex: '#F5DEB3', colorLabel: 'Krem/Cokelat Muda' },
+  { name: 'Kec. Ngombol', codeName: 'Ngombol', colorHex: '#FFFACD', colorLabel: 'Kuning Pucat' },
+  { name: 'Kec. Purwodadi', codeName: 'Purwodadi', colorHex: '#FFDAB9', colorLabel: 'Oranye Pastel' },
+  { name: 'Kec. Bagelen', codeName: 'Bagelen', colorHex: '#87CEEB', colorLabel: 'Biru Langit Cerah' },
+  { name: 'Kec. Kaligesing', codeName: 'Kaligesing', colorHex: '#6B8E23', colorLabel: 'Hijau Tua/Forest Green' },
+  { name: 'Kec. Butuh', codeName: 'Butuh', colorHex: '#FFFF99', colorLabel: 'Kuning Cerah' },
+  { name: 'Kec. Pituruh', codeName: 'Pituruh', colorHex: '#C1FFC1', colorLabel: 'Hijau Pupus' },
+  { name: 'Kec. Kemiri', codeName: 'Kemiri', colorHex: '#98FB98', colorLabel: 'Hijau Muda Pastel' },
+  { name: 'Kec. Bruno', codeName: 'Bruno', colorHex: '#8FBC8F', colorLabel: 'Hijau Zaitun Muda' },
+  { name: 'Kec. Gebang', codeName: 'Gebang', colorHex: '#B4CDA0', colorLabel: 'Hijau Teh' },
+  { name: 'Kec. Loano', codeName: 'Loano', colorHex: '#FFA07A', colorLabel: 'Oranye Terracotta' },
+  { name: 'Kec. Bener', codeName: 'Bener', colorHex: '#E6E6FA', colorLabel: 'Ungu Lavender' },
+];
+
+export interface PolaRuangCategoryStandard {
+  code: string;
+  subCode?: string;
+  name: string;
+  category: 'lindung' | 'budidaya';
+  color: string;
+  borderColor: string;
+  colorLabel: string;
+  patternLabel?: string;
+  icon?: string;
+  featureCount?: number;
+  subcategories?: {
+    code: string;
+    name: string;
+    color: string;
+    borderColor: string;
+    colorLabel: string;
+    featureCount?: number;
+  }[];
+  description: string;
+}
+
+export const POLA_RUANG_LINDUNG_STANDAR: PolaRuangCategoryStandard[] = [
+  {
+    code: 'BA',
+    name: 'Badan Air (Sungai & Perairan Darat)',
+    category: 'lindung',
+    color: '#97dbf2',
+    borderColor: 'transparent',
+    colorLabel: 'Biru Cerah (R:151 G:219 B:242)',
+    description: 'Badan air sungai, waduk, dan perairan darat Kabupaten Purworejo.'
+  },
+  {
+    code: 'HL',
+    name: 'Kawasan Lindung & Konservasi Ekologis',
+    category: 'lindung',
+    color: '#166534',
+    borderColor: '#14532d',
+    colorLabel: 'Hijau Tua',
+    description: 'Perlindungan kawasan resapan air, lereng curam Perbukitan Menoreh & Pegunungan Serayu Selatan.'
+  },
+  {
+    code: 'EM',
+    name: 'Kawasan Ekosistem Mangrove (±92 Ha)',
+    category: 'lindung',
+    color: '#2d966e',
+    borderColor: 'transparent',
+    colorLabel: 'Hijau Mangrove (R:45 G:150 B:110)',
+    description: 'Pelindungan ekosistem vegetasi mangrove pesisir selatan Kabupaten Purworejo.'
+  },
+  {
+    code: 'SPS',
+    name: 'Suaka Pesisir (±827 Ha)',
+    category: 'lindung',
+    color: '#46b4be',
+    borderColor: 'transparent',
+    colorLabel: 'Biru Tosca (R:70 G:180 B:190)',
+    description: 'Suaka pesisir dan perlindungan habitat pesisir selatan Kabupaten Purworejo.'
+  },
+  {
+    code: 'SS',
+    name: 'Sempadan Sungai (Bogowonto, Jali, Wawar)',
+    category: 'lindung',
+    color: '#0ea5e9',
+    borderColor: '#0369a1',
+    colorLabel: 'Biru Muda di sepanjang sungai',
+    description: 'Perlindungan koridor sungai besar dan kecil (DAS Bogowonto, Jali, Cokroyasan, Wawar).'
+  },
+  {
+    code: 'DW',
+    name: 'Kawasan Sekitar Waduk / Bendungan Bener',
+    category: 'lindung',
+    color: '#60a5fa',
+    borderColor: '#2563eb',
+    colorLabel: 'Biru Muda',
+    description: 'Zona perlindungan sempadan PSN Bendungan Bener (Kec. Bener) dan embung strategis.'
+  },
+  {
+    code: 'LGE-4',
+    name: 'Cagar Alam Geologi & Sekitar Mata Air',
+    category: 'lindung',
+    color: '#fef08a',
+    borderColor: '#ca8a04',
+    colorLabel: 'Kuning Pucat',
+    patternLabel: 'Pola garis aksen resapan',
+    description: 'Pelindungan 59 titik mata air, bentang alam karst Kaligesing, dan kawasan imbuhan air tanah.'
+  },
+  {
+    code: 'CB',
+    name: 'Kawasan Cagar Budaya (17 Situs)',
+    category: 'lindung',
+    color: '#b45309',
+    borderColor: '#78350f',
+    colorLabel: 'Simbol khusus (titik/ikon)',
+    icon: '🏛️',
+    description: '17 situs cagar budaya Kabupaten Purworejo (Masjid Agung, Museum Tosan Aji, Pendopo, dll.).'
+  }
+];
+
+export const POLA_RUANG_BUDIDAYA_STANDAR: PolaRuangCategoryStandard[] = [
+  {
+    code: 'KHP',
+    name: 'Kawasan Hutan Produksi',
+    category: 'budidaya',
+    color: '#4b9b37',
+    borderColor: 'transparent',
+    colorLabel: 'Hijau Hutan (HPT & HP)',
+    subcategories: [
+      {
+        code: 'HPT',
+        name: 'Kawasan Hutan Produksi Terbatas (±2.863 Ha)',
+        color: '#4b9b37',
+        borderColor: 'transparent',
+        colorLabel: 'Hijau Hutan Gelap (R:75 G:155 B:55)'
+      },
+      {
+        code: 'HP',
+        name: 'Kawasan Hutan Produksi Tetap (±886 Ha)',
+        color: '#69b437',
+        borderColor: 'transparent',
+        colorLabel: 'Hijau Hutan Terang (R:105 G:180 B:55)'
+      }
+    ],
+    description: 'Hutan Produksi Terbatas (2.863 Ha) dan Hutan Produksi Tetap (886 Ha) di wilayah perbukitan utara & timur.'
+  },
+  {
+    code: 'P-1',
+    name: 'Kawasan Tanaman Pangan (KP2B ±29.273 Ha)',
+    category: 'budidaya',
+    color: '#c8f546',
+    borderColor: 'transparent',
+    colorLabel: 'Hijau Limau Terang (R:200 G:245 B:70)',
+    description: 'Kawasan Pertanian Pangan Berkelanjutan (KP2B ±29.273 Ha dari ±29.785 Ha tanaman pangan) di 16 kecamatan.'
+  },
+  {
+    code: 'P-2',
+    name: 'Kawasan Hortikultura (±12.900 Ha)',
+    category: 'budidaya',
+    color: '#e6ff4b',
+    borderColor: 'transparent',
+    colorLabel: 'Kuning Limau Cerah (R:230 G:255 B:75)',
+    description: 'Kawasan hortikultura unggulan daerah (durian, manggis, dukuh, sayuran) di perbukitan & dataran tengah.'
+  },
+  {
+    code: 'KR',
+    name: 'Kawasan Perkebunan Rakyat (±25.002 Ha)',
+    category: 'budidaya',
+    color: '#9bdc9b',
+    borderColor: 'transparent',
+    colorLabel: 'Hijau Pastel (R:155 G:220 B:155)',
+    description: 'Kawasan perkebunan rakyat (kelapa, cengkeh, kopi, kakao & agroforestri) di Purworejo.'
+  },
+  {
+    code: 'P-4',
+    name: 'Kawasan Peternakan (±405 Ha)',
+    category: 'budidaya',
+    color: '#78350f',
+    borderColor: '#451a03',
+    colorLabel: 'Cokelat',
+    description: 'Sentra peternakan Kambing Peranakan Etawa (Kaligesing) dan ternak unggulan di Loano & Pituruh.'
+  },
+  {
+    code: 'IK-2',
+    name: 'Kawasan Perikanan Budi Daya (±1.137 Ha)',
+    category: 'budidaya',
+    color: '#82b9d2',
+    borderColor: 'transparent',
+    colorLabel: 'Biru Baja Muda (R:130 G:185 B:210)',
+    description: 'Tambak udang & budidaya ikan pesisir selatan serta PPI Kertojayan Grabag.'
+  },
+  {
+    code: 'MN',
+    name: 'Kawasan Pertambangan Batuan (±96 Ha)',
+    category: 'budidaya',
+    color: '#5f7391',
+    borderColor: 'transparent',
+    colorLabel: 'Abu-abu Kebiruan (R:95 G:115 B:145)',
+    description: 'Wilayah Izin Usaha Pertambangan (WIUP) komoditas batuan di Kecamatan Bagelen sesuai Perda 10/2021.'
+  },
+  {
+    code: 'PTL',
+    name: 'Kawasan Pembangkit Tenaga Listrik',
+    category: 'budidaya',
+    color: '#eab308',
+    borderColor: '#ca8a04',
+    colorLabel: 'Simbol khusus (ikon listrik)',
+    icon: '⚡',
+    description: 'Gardu Induk Purworejo 150 kV, PLTM/PLTA Bendungan Bener, dan jaringan SUTT.'
+  },
+  {
+    code: 'KPI',
+    name: 'Kawasan Peruntukan Industri (±1.250 Ha)',
+    category: 'budidaya',
+    color: '#690000',
+    borderColor: 'transparent',
+    colorLabel: 'Merah Marun Gelap (R:105 G:0 B:0)',
+    description: 'KSK Industri selatan (Grabag 498 Ha, Ngombol 294 Ha, Bayan 150 Ha, Purwodadi 130 Ha, dll.).'
+  },
+  {
+    code: 'W',
+    name: 'Kawasan Pariwisata & KSPN BOB',
+    category: 'budidaya',
+    color: '#ffa5ff',
+    borderColor: 'transparent',
+    colorLabel: 'Merah Muda Magenta (R:255 G:165 B:255)',
+    description: 'Otorita Pariwisata Borobudur (BOB) Perbukitan Menoreh, Goa Seplawan, & Pantai Jatimalang–Ketawang.'
+  },
+  {
+    code: 'PK',
+    name: 'Permukiman Perkotaan (±9.654 Ha)',
+    category: 'budidaya',
+    color: '#f59b1e',
+    borderColor: 'transparent',
+    colorLabel: 'Oranye Cerah (R:245 G:155 B:30)',
+    description: 'Kawasan permukiman perkotaan PKL Purworejo, PKL Kutoarjo, dan koridor Bayan–Purwodadi (Border City YIA).'
+  },
+  {
+    code: 'PD',
+    name: 'Permukiman Perdesaan (±18.863 Ha)',
+    category: 'budidaya',
+    color: '#eb9b3c',
+    borderColor: 'transparent',
+    colorLabel: 'Oranye Hangat (R:235 G:155 B:60)',
+    description: 'Kawasan permukiman perdesaan tersebar di 469 desa pada 16 kecamatan Kabupaten Purworejo.'
+  },
+  {
+    code: 'HK',
+    name: 'Kawasan Pertahanan dan Keamanan (±71 Ha)',
+    category: 'budidaya',
+    color: '#9b00ff',
+    borderColor: 'transparent',
+    colorLabel: 'Ungu Terang (R:155 G:0 B:255)',
+    description: 'Instalasi TNI/Polri (Yonif Mekanis 412, Secata Rindam IV/Diponegoro, Kodim 0708, Polres Purworejo).'
+  }
+];
+
+
+export const CekItrPage: React.FC<CekItrPageProps> = ({
+  onBackToHome,
+  onOpenKkprCalc,
+}) => {
+  const mapContainerRef = useRef<HTMLDivElement | null>(null);
+  const mapInstanceRef = useRef<L.Map | null>(null);
+  const inspectionMarkerRef = useRef<L.Marker | null>(null);
+  const measureLineRef = useRef<L.Polyline | null>(null);
+  const uploadedLayerRef = useRef<L.GeoJSON | null>(null);
+
+  const desaGeoJsonLayerRef = useRef<L.GeoJSON | null>(null);
+  const capitalsLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const tileLayerRef = useRef<L.TileLayer | null>(null);
+
+  // Pola Ruang & Struktur Ruang Layer Refs
+  const polaRuangLayerRef = useRef<L.GeoJSON | null>(null);
+  const rdtrPwjKtaLayerRef = useRef<L.GeoJSON | null>(null);
+  const rdtrYiaLayerRef = useRef<L.GeoJSON | null>(null);
+  const strukturRuangLayerRef = useRef<L.GeoJSON | null>(null);
+
+  // UI State matching Modern GIS Portal Reference
+  const [activeDrawer, setActiveDrawer] = useState<DrawerTab | null>('layer');
+  const [mapTheme, setMapTheme] = useState<MapTheme>('administrasi');
+  const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'positron' | 'topo'>('osm');
+
+  // Layer Controls State (Administrasi: Batas Desa)
+  const [showAdministrasi, setShowAdministrasi] = useState<boolean>(true);
+  const [adminOpacity, setAdminOpacity] = useState<number>(0.75);
+  const [showBatasDesa, setShowBatasDesa] = useState<boolean>(true);
+  const [isAdminLayersLoaded, setIsAdminLayersLoaded] = useState<boolean>(false);
+
+  // Pola Ruang Layer & 3 Sub-Layers State (nonaktif saat awal dibuka, hanya Layer Administrasi yang menyala)
+  const [showPolaRuang, setShowPolaRuang] = useState<boolean>(false);
+  const [showPolaRtrw, setShowPolaRtrw] = useState<boolean>(false);
+  const [showPolaRdtrPwjKta, setShowPolaRdtrPwjKta] = useState<boolean>(false);
+  const [showPolaRdtrYia, setShowPolaRdtrYia] = useState<boolean>(false);
+  const [polaRuangOpacity, setPolaRuangOpacity] = useState<number>(0.75);
+  const [isPolaRuangLoaded, setIsPolaRuangLoaded] = useState<boolean>(false);
+  const [polaRuangFileName, setPolaRuangFileName] = useState<string>('pola_ruang.json');
+  const [polaRuangTotalFeatures, setPolaRuangTotalFeatures] = useState<number>(0);
+  const [isRdtrPwjKtaLoaded, setIsRdtrPwjKtaLoaded] = useState<boolean>(false);
+  const [rdtrPwjKtaFileName, setRdtrPwjKtaFileName] = useState<string>('RDTR_PWJ-KTA.json');
+  const [rdtrPwjKtaTotalFeatures, setRdtrPwjKtaTotalFeatures] = useState<number>(0);
+  const [isRdtrYiaLoaded, setIsRdtrYiaLoaded] = useState<boolean>(false);
+  const [rdtrYiaFileName, setRdtrYiaFileName] = useState<string>('RDTR_Border.json');
+  const [rdtrYiaTotalFeatures, setRdtrYiaTotalFeatures] = useState<number>(0);
+  const [polaRuangSearch, setPolaRuangSearch] = useState<string>('');
+  const [selectedPolaCodeFilter, setSelectedPolaCodeFilter] = useState<string | null>(null);
+  const [polaRuangCounts, setPolaRuangCounts] = useState<Record<string, number>>({});
+
+  // Struktur Ruang Layer State (auto-loaded from /struktur_ruang.json, nonaktif saat awal dibuka)
+  const [showStrukturRuang, setShowStrukturRuang] = useState<boolean>(false);
+  const [strukturRuangOpacity, setStrukturRuangOpacity] = useState<number>(0.9);
+  const [isStrukturRuangLoaded, setIsStrukturRuangLoaded] = useState<boolean>(false);
+  const [strukturRuangFileName, setStrukturRuangFileName] = useState<string>('struktur_ruang.json');
+  const [strukturRuangTotalFeatures, setStrukturRuangTotalFeatures] = useState<number>(0);
+  const [strukturRuangSearch, setStrukturRuangSearch] = useState<string>('');
+
+  const [showIzinOnline, setShowIzinOnline] = useState<boolean>(true);
+  const [activeLegendSubtab, setActiveLegendSubtab] = useState<'administrasi' | 'pola_ruang' | 'struktur_ruang'>('administrasi');
+
+  // Measure / Tool Mode
+  const [isMeasuring, setIsMeasuring] = useState<boolean>(false);
+  const [measurePoints, setMeasurePoints] = useState<L.LatLng[]>([]);
+  const [measureDistance, setMeasureDistance] = useState<number | null>(null);
+
+  // Live Coordinates at bottom right (Kabupaten Purworejo)
+  const [cursorCoords, setCursorCoords] = useState<{ lat: number; lng: number }>({
+    lat: -7.7075,
+    lng: 110.0153,
+  });
+
+  // Selected ITR & Modals
+  const [selectedKecamatanName, setSelectedKecamatanName] = useState<string>('');
+  const [selectedItr, setSelectedItr] = useState<ClickedItrResult | null>(null);
+  const [coordQuery, setCoordQuery] = useState<string>('');
+  const [coordSearchError, setCoordSearchError] = useState<string | null>(null);
+  const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
+  const [isItbxModalOpen, setIsItbxModalOpen] = useState<boolean>(false);
+  const [isUploadModalOpen, setIsUploadModalOpen] = useState<boolean>(false);
+  const [uploadedFileName, setUploadedFileName] = useState<string | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const [rtrwKetentuanRows, setRtrwKetentuanRows] = useState<RtrwKetentuanRow[]>(
+    KETENTUAN_PEMANFAATAN_RTRW_CSV_DATA
+  );
+
+  const getRdtrItbxConfig = (sourceLayer?: string) => {
+    const lower = (sourceLayer || '').toLowerCase();
+    if (!lower.includes('rdtr')) return null;
+    if (lower.includes('yia') || lower.includes('perbatasan') || lower.includes('border')) {
+      return RDTR_ITBX_IFRAME_CONFIG.borderYia;
+    }
+    return RDTR_ITBX_IFRAME_CONFIG.pwjKta;
+  };
+
+  const handleOpenItbxModal = () => {
+    soundEffects.playClick();
+    setIsItbxModalOpen(true);
+  };
+
+  const enablePolaRuangLayer = () => {
+    setShowPolaRuang(true);
+    if (!showPolaRtrw && !showPolaRdtrPwjKta && !showPolaRdtrYia) {
+      setShowPolaRtrw(true);
+      if (isRdtrPwjKtaLoaded) setShowPolaRdtrPwjKta(true);
+      if (isRdtrYiaLoaded) setShowPolaRdtrYia(true);
+    }
+  };
+
+  const getDesaFeatureStyle = (): L.PathOptions => {
+    return {
+      color: '#facc15',
+      weight: 1.5,
+      dashArray: '5, 5',
+      opacity: Math.min(1, adminOpacity + 0.2),
+      fillColor: '#ffffff',
+      fillOpacity: 0
+    };
+  };
+
+  // Initialize Leaflet Map (Kabupaten Purworejo)
+  useEffect(() => {
+    if (!mapContainerRef.current) return;
+    if (mapInstanceRef.current) return;
+
+    const initialCenter: [number, number] = [-7.7075, 110.0153];
+    const initialZoom = 11;
+    const purworejoBounds: L.LatLngBoundsExpression = [[-7.91, 109.78], [-7.50, 110.16]];
+
+    const map = L.map(mapContainerRef.current, {
+      center: initialCenter,
+      zoom: initialZoom,
+      zoomControl: false,
+      attributionControl: false
+    });
+
+    // Basemap: Default Clean OpenStreetMap
+    const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+      maxZoom: 19,
+    }).addTo(map);
+    tileLayerRef.current = tileLayer;
+
+    // Track Cursor Coordinates
+    map.on('mousemove', (e: L.LeafletMouseEvent) => {
+      setCursorCoords({
+        lat: Number(e.latlng.lat.toFixed(5)),
+        lng: Number(e.latlng.lng.toFixed(5)),
+      });
+    });
+
+    // Capitals Layer Group
+    const capitalsGroup = L.layerGroup().addTo(map);
+    capitalsLayerGroupRef.current = capitalsGroup;
+    renderCapitalMarkers(capitalsGroup);
+
+    // Load Official Purworejo Masking Polygon
+    fetch('/bone_bolango_mask.geojson')
+      .then((res) => (res.ok && (res.headers.get('content-type') || '').includes('json') ? res.json() : null))
+      .then((maskData) => {
+        if (!maskData || !Array.isArray(maskData.features) || maskData.features.length === 0) return;
+        L.geoJSON(maskData, {
+          style: {
+            color: '#0f172a',
+            weight: 2,
+            opacity: 0.9,
+            fillColor: '#0f172a',
+            fillOpacity: 0.25
+          },
+          interactive: false
+        }).addTo(map);
+      })
+      .catch((err) => {
+        console.warn('Masking Purworejo belum termuat:', err);
+      });
+
+    // Load Batas Administrasi Desa langsung dari GitHub
+    const ADMIN_DESA_GITHUB_URL =
+      'https://raw.githubusercontent.com/rdtrprojo123-glitch/SinTaru_Studio2/main/public/Adm_Desa_AR.json';
+
+    const loadAdminGeoJson = async () => {
+      const tryFetch = async (url: string) => {
+        try {
+          const res = await fetch(url);
+          if (!res.ok) return null;
+          const text = await res.text();
+          const parsed = JSON.parse(text);
+          return parsed && Array.isArray(parsed.features) && parsed.features.length > 0 ? parsed : null;
+        } catch {
+          return null;
+        }
+      };
+
+      const desaData = await tryFetch('/Adm_Desa_AR.json').then((d) => d || tryFetch(ADMIN_DESA_GITHUB_URL));
+
+      if (!desaData) {
+        map.fitBounds(purworejoBounds, { padding: [25, 25] });
+        return;
+      }
+
+      const desaLayer = L.geoJSON(desaData, {
+        style: () => getDesaFeatureStyle(),
+        onEachFeature: (feature, layer) => {
+          const p = feature?.properties || {};
+          const { admName } = extractAdminFeatureProps(p);
+          const desaName = p.WADMKD ? String(p.WADMKD) : (p.WADMKK ? String(p.WADMKK) : '-');
+          const kecName = p.WADMKC ? String(p.WADMKC) : admName;
+
+          const desaPopupHtml = `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; padding: 3px 6px; color: #0f172a;">
+            <div style="font-size: 11.5px; font-weight: 800; color: #0f172a;">Desa ${desaName}</div>
+            <div style="font-size: 10.5px; color: #475569; margin-top: 1px;">Kec. ${kecName}</div>
+          </div>`;
+
+          layer.bindTooltip(desaPopupHtml, { sticky: true });
+
+          layer.on({
+            mouseover: (e) => {
+              const target = e.target;
+              target.setStyle({
+                weight: 2.2,
+                color: '#fde047',
+                dashArray: '5, 5',
+                fillOpacity: 0.14
+              });
+            },
+            mouseout: (e) => {
+              desaLayer.resetStyle(e.target);
+            },
+            click: (e) => {
+              L.DomEvent.stopPropagation(e);
+              soundEffects.playClick();
+              const targetLatLng = e.latlng || (layer as L.Polygon).getBounds().getCenter();
+              setSelectedKecamatanName(kecName);
+              setSelectedItr(null);
+              setActiveDrawer(null);
+              if (inspectionMarkerRef.current) {
+                map.removeLayer(inspectionMarkerRef.current);
+                inspectionMarkerRef.current = null;
+              }
+              L.popup({ closeButton: true, autoPan: true })
+                .setLatLng(targetLatLng)
+                .setContent(desaPopupHtml)
+                .openOn(map);
+            }
+          });
+        }
+      }).addTo(map);
+
+      desaGeoJsonLayerRef.current = desaLayer;
+      desaLayer.bringToFront();
+
+      const fitTarget = desaGeoJsonLayerRef.current;
+      if (fitTarget && fitTarget.getLayers().length > 0) {
+        map.fitBounds(fitTarget.getBounds(), { padding: [25, 25] });
+      } else {
+        map.fitBounds(purworejoBounds, { padding: [25, 25] });
+      }
+      setIsAdminLayersLoaded(true);
+    };
+
+    loadAdminGeoJson().catch((err) => {
+      console.warn('Gagal memuat GeoJSON Purworejo:', err);
+      map.fitBounds(purworejoBounds, { padding: [25, 25] });
+    });
+
+    // Map Click: Deselect inspection
+    map.on('click', () => {
+      setSelectedItr(null);
+    });
+
+    mapInstanceRef.current = map;
+
+    const timer = setTimeout(() => {
+      map.invalidateSize();
+    }, 200);
+
+    return () => {
+      clearTimeout(timer);
+      map.remove();
+      mapInstanceRef.current = null;
+    };
+  }, []);
+
+  // Update styles & visibility for Batas Administrasi Desa
+  useEffect(() => {
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    if (desaGeoJsonLayerRef.current) {
+      if (!showAdministrasi || !showBatasDesa) {
+        if (map.hasLayer(desaGeoJsonLayerRef.current)) {
+          map.removeLayer(desaGeoJsonLayerRef.current);
+        }
+      } else {
+        if (!map.hasLayer(desaGeoJsonLayerRef.current)) {
+          desaGeoJsonLayerRef.current.addTo(map);
+        }
+        desaGeoJsonLayerRef.current.options.style = () => getDesaFeatureStyle();
+        desaGeoJsonLayerRef.current.setStyle(() => getDesaFeatureStyle());
+        desaGeoJsonLayerRef.current.bringToFront();
+      }
+    }
+
+    if (polaRuangLayerRef.current && map.hasLayer(polaRuangLayerRef.current)) {
+      polaRuangLayerRef.current.bringToFront();
+    }
+    if (rdtrPwjKtaLayerRef.current && map.hasLayer(rdtrPwjKtaLayerRef.current)) {
+      rdtrPwjKtaLayerRef.current.bringToFront();
+    }
+    if (rdtrYiaLayerRef.current && map.hasLayer(rdtrYiaLayerRef.current)) {
+      rdtrYiaLayerRef.current.bringToFront();
+    }
+    if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
+      strukturRuangLayerRef.current.bringToFront();
+    }
+  }, [mapTheme, showAdministrasi, adminOpacity, showBatasDesa, isAdminLayersLoaded]);
+
+  // Update Capitals Visibility tied to Administrasi
+  useEffect(() => {
+    if (!capitalsLayerGroupRef.current || !mapInstanceRef.current) return;
+    if (showAdministrasi) {
+      if (!mapInstanceRef.current.hasLayer(capitalsLayerGroupRef.current)) {
+        capitalsLayerGroupRef.current.addTo(mapInstanceRef.current);
+      }
+    } else {
+      if (mapInstanceRef.current.hasLayer(capitalsLayerGroupRef.current)) {
+        mapInstanceRef.current.removeLayer(capitalsLayerGroupRef.current);
+      }
+    }
+  }, [showAdministrasi]);
+
+  // Pola Ruang 3 Sub-Layers Visibility & Opacity Effect
+  useEffect(() => {
+    if (!mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
+    const styleFn = (feature: any) => getPolaRuangFeatureStyle(feature, polaRuangOpacity);
+
+    const syncPolaSubLayer = (layer: L.GeoJSON | null, visible: boolean) => {
+      if (!layer) return;
+      if (!visible) {
+        if (map.hasLayer(layer)) {
+          map.removeLayer(layer);
+        }
+      } else {
+        if (!map.hasLayer(layer)) {
+          layer.addTo(map);
+        }
+        layer.options.style = styleFn;
+        layer.setStyle(styleFn);
+        layer.bringToFront();
+      }
+    };
+
+    syncPolaSubLayer(polaRuangLayerRef.current, showPolaRuang && showPolaRtrw);
+    syncPolaSubLayer(rdtrPwjKtaLayerRef.current, showPolaRuang && showPolaRdtrPwjKta);
+    syncPolaSubLayer(rdtrYiaLayerRef.current, showPolaRuang && showPolaRdtrYia);
+
+    if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
+      strukturRuangLayerRef.current.bringToFront();
+    }
+  }, [
+    showPolaRuang,
+    showPolaRtrw,
+    showPolaRdtrPwjKta,
+    showPolaRdtrYia,
+    polaRuangOpacity,
+    selectedPolaCodeFilter,
+    isPolaRuangLoaded,
+    isRdtrPwjKtaLoaded,
+    isRdtrYiaLoaded
+  ]);
+
+  // Struktur Ruang Layer Visibility & Opacity Effect
+  useEffect(() => {
+    if (!mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
+
+    if (!showStrukturRuang) {
+      if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
+        map.removeLayer(strukturRuangLayerRef.current);
+      }
+    } else {
+      if (strukturRuangLayerRef.current) {
+        if (!map.hasLayer(strukturRuangLayerRef.current)) {
+          strukturRuangLayerRef.current.addTo(map);
+        }
+        const styleFn = (feature: any) => getStrukturRuangFeatureStyle(feature);
+        strukturRuangLayerRef.current.options.style = styleFn;
+        strukturRuangLayerRef.current.setStyle(styleFn);
+        strukturRuangLayerRef.current.bringToFront();
+      }
+    }
+  }, [showStrukturRuang, strukturRuangOpacity, isStrukturRuangLoaded]);
+
+  // Helper for Pola Ruang Polygons Style matching QGIS RTRW symbology (solid fill, no outline unless fallback/filtered)
+  const getPolaRuangFeatureStyle = (feature: any, opacity: number): L.PathOptions => {
+    const c = classifyPolaRuangFeature(feature);
+    const isMatchedFilter = Boolean(
+      selectedPolaCodeFilter && (c.code === selectedPolaCodeFilter || c.subCode === selectedPolaCodeFilter)
+    );
+    const isFilteredOut = Boolean(selectedPolaCodeFilter && !isMatchedFilter);
+
+    if (isFilteredOut) {
+      return {
+        stroke: true,
+        color: '#94a3b8',
+        weight: 0.7,
+        dashArray: c.dashArray || undefined,
+        fillColor: '#cbd5e1',
+        fillOpacity: 0.2,
+        opacity: 0.35
+      };
+    }
+
+    if (isMatchedFilter) {
+      return {
+        stroke: true,
+        color: '#0f172a',
+        weight: 2.2,
+        dashArray: c.dashArray || undefined,
+        fillColor: c.color,
+        fillOpacity: opacity,
+        opacity: 0.95
+      };
+    }
+
+    const hasBorder = Boolean(c.borderColor && c.borderColor !== 'transparent');
+    return {
+      stroke: hasBorder,
+      color: hasBorder ? c.borderColor : 'transparent',
+      weight: hasBorder ? 0.9 : 0,
+      dashArray: c.dashArray || undefined,
+      fillColor: c.color,
+      fillOpacity: opacity,
+      opacity: hasBorder ? 0.85 : 0
+    };
+  };
+
+  // Helper for Struktur Ruang Features Style matching RTRW Standard (Sistem Jaringan Transportasi)
+  const getStrukturRuangFeatureStyle = (feature: any) => {
+    const cat = feature?.properties?._srCategory || '';
+    const name = (feature?.properties?.NAMOBJ || feature?.properties?.NAMA_ || feature?.properties?.REMARK || '').toLowerCase();
+    const op = strukturRuangOpacity;
+
+    // 1. Transportasi Darat (9 kelas Sistem Jaringan Transportasi + fallback)
+    if (name.includes('arteri') || name.includes('jkp-1') || name.includes('lintas')) {
+      return { color: '#dc2626', weight: 4, opacity: op }; // Jalan Arteri Primer: Garis tebal Merah
+    }
+    if (name.includes('kolektor primer') || name.includes('jkp-2')) {
+      return { color: '#ea580c', weight: 3.2, opacity: op }; // Jalan Kolektor Primer: Garis tebal Oranye
+    }
+    if (name.includes('kolektor sekunder')) {
+      return { color: '#f59e0b', weight: 2.5, opacity: op }; // Jalan Kolektor Sekunder: Garis Amber
+    }
+    if (name.includes('kolektor')) {
+      return { color: '#ea580c', weight: 3, opacity: op };
+    }
+    if (name.includes('strategis')) {
+      return { color: '#16a34a', weight: 2.5, dashArray: '6, 4', opacity: op }; // Jalan Strategis: Garis putus-putus Hijau
+    }
+    if (name.includes('kereta') || name.includes('ka ') || name.includes('rel')) {
+      return { color: '#0f172a', weight: 2.8, dashArray: '8, 4', opacity: op }; // Jaringan Jalur Kereta Api Antarkota: Putus-putus Hitam
+    }
+    if (name.includes('lokal primer')) {
+      return { color: '#eab308', weight: 2, opacity: op }; // Jalan Lokal Primer: Kuning Emas
+    }
+    if (name.includes('lokal sekunder') || name.includes('lokal')) {
+      return { color: '#ca8a04', weight: 1.5, opacity: op }; // Jalan Lokal Sekunder: Kuning Kecokelatan
+    }
+    if (name.includes('lingkungan')) {
+      return { color: '#64748b', weight: 1.2, opacity: Math.max(0.25, op * 0.85) }; // Jalan Lingkungan Sekunder: Abu-abu Slate
+    }
+    if (name.includes('khusus')) {
+      return { color: '#7c3aed', weight: 2.2, dashArray: '4, 3', opacity: op }; // Jalan Khusus: Putus-putus Ungu
+    }
+    if (name.includes('sekunder')) {
+      return { color: '#facc15', weight: 1.6, opacity: op };
+    }
+
+    // 2. Transportasi Laut
+    if (name.includes('pelayaran') || name.includes('alur')) {
+      return { color: '#2563eb', weight: 2.2, dashArray: '6, 4', opacity: 0.95 }; // Alur Pelayaran: Putus-putus Biru
+    }
+
+    // 3. Jaringan Energi
+    if (name.includes('sutt') || name.includes('sutet') || name.includes('tegangan tinggi') || name.includes('tegangan ekstra')) {
+      return { color: '#dc2626', weight: 2.5, opacity: 0.95 }; // SUTT: Garis lurus panjang Merah
+    }
+    if (name.includes('sutm') || name.includes('tegangan menengah')) {
+      return { color: '#2563eb', weight: 2, opacity: 0.95 }; // SUTM: Garis lurus panjang Biru
+    }
+
+    // 4. Telekomunikasi
+    if (cat === 'telekomunikasi' || name.includes('telekomunikasi') || name.includes('serat optik') || name.includes('fiber')) {
+      return { color: '#16a34a', weight: 2, dashArray: '5, 3', opacity: 0.95 }; // Serat Optik: Putus-putus Hijau
+    }
+
+    // 5. Sumber Daya Air
+    if (name.includes('irigasi primer') || name.includes('primer')) {
+      return { color: '#0284c7', weight: 3.5, opacity: 0.95 }; // Irigasi Primer: Garis biru tebal
+    }
+    if (name.includes('irigasi sekunder') || name.includes('sekunder') || name.includes('tanggul')) {
+      return { color: '#38bdf8', weight: 2, opacity: 0.9 }; // Irigasi Sekunder: Garis biru tipis
+    }
+    if (name.includes('air baku') || name.includes('spam') || name.includes('bersih')) {
+      return { color: '#0ea5e9', weight: 2.2, dashArray: '6, 3', opacity: 0.9 }; // Air Baku SPAM: Putus-putus Biru
+    }
+    if (cat === 'sumber_daya_air') {
+      return { color: '#0284c7', weight: 2.5, opacity: 0.9 };
+    }
+
+    // 6. Prasarana Lainnya
+    if (name.includes('evakuasi') || name.includes('bencana')) {
+      return { color: '#f97316', weight: 2.5, dashArray: '6, 3', opacity: 0.95 }; // Jalur Evakuasi Bencana: Putus-putus Oranye/Merah
+    }
+
+    return { color: '#64748b', weight: 1.8, opacity: 0.85 };
+  };
+
+  // Helper to create point marker icon for Struktur Ruang
+  const getStrukturRuangPointMarker = (feature: any, latlng: L.LatLng) => {
+    const cat = feature?.properties?._srCategory || '';
+    const rawName = feature?.properties?.NAMOBJ || feature?.properties?.NAMA_ || feature?.properties?.REMARK || '';
+    const name = rawName.toLowerCase();
+    const ket = feature?.properties?.KETOBJ || feature?.properties?.KETERANGAN || '';
+
+    // 1. Sistem Perkotaan (Pusat Pelayanan) - Simbol Segitiga Berwarna-warni
+    if (cat === 'pusat_permukiman' || name.includes('pkl') || name.includes('ppk') || name.includes('ppl')) {
+      const isPkl = name.includes('pkl') || name.includes('kegiatan lokal');
+      const isPpk = name.includes('ppk') || name.includes('pelayanan kawasan');
+      const color = isPkl ? '#EF4444' : isPpk ? '#3B82F6' : '#10B981';
+      const label = isPkl ? 'PKL' : isPpk ? 'PPK' : 'PPL';
+      const coverage = isPkl
+        ? 'Perkotaan Purworejo & Perkotaan Kutoarjo'
+        : isPpk
+        ? 'Purwodadi, Grabag, Kemiri–Pituruh, Bruno, dan Bener'
+        : 'Butuh, Ngombol, Bagelen, Kaligesing, Gebang, & Banyuurip';
+
+      const triangleIcon = L.divIcon({
+        className: 'sr-triangle-marker',
+        html: `<div style="display:flex; flex-direction:column; align-items:center; cursor:pointer;">
+          <svg width="26" height="26" viewBox="0 0 24 24" style="filter: drop-shadow(0 2px 4px rgba(0,0,0,0.35));">
+            <polygon points="12,2 23,21 1,21" fill="${color}" stroke="#ffffff" stroke-width="2" />
+          </svg>
+          <span style="font-size:9px; font-weight:900; color:#ffffff; background-color:${color}; padding:0px 4px; border-radius:3px; margin-top:-3px; border:1px solid #ffffff; box-shadow:0 1px 3px rgba(0,0,0,0.25);">${label}</span>
+        </div>`,
+        iconSize: [26, 32],
+        iconAnchor: [13, 19]
+      });
+
+      return L.marker(latlng, { icon: triangleIcon }).bindTooltip(
+        `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; color: #0f172a; padding: 2px; min-width: 175px;">
+          <strong style="color: ${color}; font-size: 12px; font-weight: 800; display: block; margin-bottom: 2px;">[${label}] ${rawName}</strong>
+          <span style="font-size: 10px; color: #475569; line-height: 1.3; display: block;">${coverage}</span>
+        </div>`,
+        { sticky: true }
+      );
+    }
+
+    // 2. Simpul Transportasi (Terminal B, Terminal C, Stasiun KA, Pelabuhan Pengumpan, Terminal Khusus)
+    if (name.includes('terminal') && (name.includes('tipe b') || name.includes(' b'))) {
+      const iconB = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:20px; height:20px; background:#000000; color:#ffffff; font-weight:900; font-size:11px; display:flex; align-items:center; justify-content:center; border-radius:3px; border:1.5px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">B</div>`,
+        iconSize: [20, 20],
+        iconAnchor: [10, 10]
+      });
+      return L.marker(latlng, { icon: iconB }).bindTooltip(`<strong>Terminal Penumpang Tipe B</strong>`, { sticky: true });
+    }
+
+    if (name.includes('terminal') && (name.includes('tipe c') || name.includes(' c'))) {
+      const iconC = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:20px; height:20px; background:#000000; color:#ffffff; font-weight:900; font-size:11px; display:flex; align-items:center; justify-content:center; border-radius:3px; border:1.5px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">C</div>`,
+        iconSize: [20, 20],
+        iconAnchor: [10, 10]
+      });
+      return L.marker(latlng, { icon: iconC }).bindTooltip(`<strong>Terminal Penumpang Tipe C</strong>`, { sticky: true });
+    }
+
+    if (name.includes('stasiun')) {
+      const iconRail = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#0f172a; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:50%; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">🚆</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconRail }).bindTooltip(`<strong>Stasiun Kereta Api</strong><br/>Jalur Lintas Selatan Jawa (Kutoarjo–Purworejo)`, { sticky: true });
+    }
+
+    if (name.includes('pelabuhan pengumpan') || name.includes('pengumpan') || name.includes('ppi')) {
+      const iconPort = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#2563eb; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:50%; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">⚓</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconPort }).bindTooltip(`<strong>Pelabuhan Perikanan Pantai (PPI) Kertojayan</strong>`, { sticky: true });
+    }
+
+    if (name.includes('terminal khusus') || name.includes('pelabuhan khusus')) {
+      const iconSpec = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:14px; height:14px; background:#000000; border:1.5px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3); border-radius:2px;"></div>`,
+        iconSize: [14, 14],
+        iconAnchor: [7, 7]
+      });
+      return L.marker(latlng, { icon: iconSpec }).bindTooltip(`<strong>Terminal / Prasarana Khusus</strong><br/>Perikanan & Logistik Industri Selatan`, { sticky: true });
+    }
+
+    // 3. Jaringan Energi
+    if (name.includes('gardu') || name.includes('plta') || name.includes('pltu') || name.includes('pltp') || name.includes('pltmh') || name.includes('plts') || name.includes('pltm')) {
+      const iconPower = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#eab308; color:#000000; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:50%; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3); font-weight:bold;">⚡</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconPower }).bindTooltip(`<strong>[Energi] ${rawName}</strong><br/>${ket}`, { sticky: true });
+    }
+
+    // 4. Telekomunikasi (Menara BTS)
+    if (name.includes('bts') || name.includes('menara') || cat === 'telekomunikasi') {
+      const iconBts = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#dc2626; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:50%; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">🗼</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconBts }).bindTooltip(`<strong>Menara BTS (Jaringan Bergerak)</strong>`, { sticky: true });
+    }
+
+    // 5. Sumber Daya Air (Bendungan Bener, Waduk, Embung)
+    if (name.includes('bendungan') || name.includes('waduk') || name.includes('embung') || cat === 'titik_sda') {
+      const iconDam = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#0284c7; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:6px; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">🌊</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconDam }).bindTooltip(`<strong>Bendungan / Prasarana SDA</strong><br/>${rawName}`, { sticky: true });
+    }
+
+    // 6. Prasarana Lainnya (TPA, IPAL, B3, Evakuasi)
+    if (name.includes('tpa') || name.includes('sampah')) {
+      const iconTpa = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#44403c; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:6px; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">🗑️</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconTpa }).bindTooltip(`<strong>Tempat Pemrosesan Akhir (TPA)</strong><br/>Kab. Purworejo`, { sticky: true });
+    }
+
+    if (name.includes('ipal') || name.includes('iplt') || (name.includes('limbah') && !name.includes('b3'))) {
+      const iconIpal = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#0e7490; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:6px; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">💧</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconIpal }).bindTooltip(`<strong>Instalasi Pengolahan Air Limbah (IPAL)</strong>`, { sticky: true });
+    }
+
+    if (name.includes('b3')) {
+      const iconB3 = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#f59e0b; color:#000000; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:6px; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3); font-weight:bold;">☣️</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconB3 }).bindTooltip(`<strong>Sistem Pengelolaan Limbah B3</strong><br/>Kabupaten Purworejo`, { sticky: true });
+    }
+
+    if (name.includes('evakuasi')) {
+      const iconEvac = L.divIcon({
+        className: 'sr-node-marker',
+        html: `<div style="width:22px; height:22px; background:#ea580c; color:#ffffff; font-size:12px; display:flex; align-items:center; justify-content:center; border-radius:50%; border:2px solid #ffffff; box-shadow:0 2px 4px rgba(0,0,0,0.3);">🚨</div>`,
+        iconSize: [22, 22],
+        iconAnchor: [11, 11]
+      });
+      return L.marker(latlng, { icon: iconEvac }).bindTooltip(`<strong>Ruang / Titik Evakuasi Bencana</strong>`, { sticky: true });
+    }
+
+    return L.circleMarker(latlng, {
+      radius: 5,
+      fillColor: '#4f46e5',
+      color: '#ffffff',
+      weight: 1.5,
+      opacity: 1,
+      fillOpacity: 0.9
+    }).bindTooltip(`<strong>${rawName || 'Simpul Struktur Ruang'}</strong>`, { sticky: true });
+  };
+
+  const createPolaRuangGeoJsonLayer = (
+    data: any,
+    sourceLayerLabel: string = 'Rencana Tata Ruang Wilayah Kab. Purworejo'
+  ) => {
+    const isRdtr = sourceLayerLabel.toLowerCase().includes('rdtr');
+    const layer = L.geoJSON(data, {
+      style: (feature) => getPolaRuangFeatureStyle(feature, polaRuangOpacity),
+      onEachFeature: (feature, l) => {
+        const p = feature?.properties || {};
+
+        l.on({
+          click: (e) => {
+            L.DomEvent.stopPropagation(e);
+            soundEffects.playClick();
+            const aturan = getAturanZonasi(feature);
+            const isLindung = aturan.category === 'Kawasan Lindung';
+            const isKonservasi =
+              aturan.kodeZona === 'HL' ||
+              aturan.kodeZona === 'SP' ||
+              aturan.kodeZona === 'EM' ||
+              aturan.kodeZona === 'SPS' ||
+              aturan.kodeZona === 'CB';
+            const statusVal: 'SESUAI' | 'BERSYARAT' | 'TIDAK_DIIZINKAN' =
+              isKonservasi || isLindung ? 'BERSYARAT' : 'SESUAI';
+            const statusLabelVal = isRdtr
+              ? isLindung
+                ? `Pemanfaatan Bersyarat Ketat (Berdasarkan ${sourceLayerLabel})`
+                : `Berdasarkan ${sourceLayerLabel}`
+              : isLindung
+              ? 'Pemanfaatan Bersyarat Ketat (Berdasarkan RTRW Kab. Purworejo)'
+              : 'Berdasarkan RTRW Kab. Purworejo';
+
+            const matchedDesa = findFeatureAtCoordinate(
+              desaGeoJsonLayerRef.current,
+              e.latlng.lat,
+              e.latlng.lng
+            );
+            const desaProps = matchedDesa?.properties || {};
+            const desaName = desaProps.WADMKD
+              ? String(desaProps.WADMKD)
+              : desaProps.WADMKK
+              ? String(desaProps.WADMKK)
+              : '';
+            const kecName = desaProps.WADMKC
+              ? String(desaProps.WADMKC)
+              : p.WADMKC || p.KECAMATAN || 'Kabupaten Purworejo';
+
+            if (inspectionMarkerRef.current) {
+              inspectionMarkerRef.current.closePopup();
+              inspectionMarkerRef.current.unbindPopup();
+              inspectionMarkerRef.current.setIcon(createPinIcon(aturan.color || '#2563eb'));
+              inspectionMarkerRef.current.setLatLng(e.latlng);
+            } else if (mapInstanceRef.current) {
+              const marker = L.marker(e.latlng, { icon: createPinIcon(aturan.color || '#2563eb') }).addTo(mapInstanceRef.current);
+              inspectionMarkerRef.current = marker;
+            }
+
+            if (inspectionMarkerRef.current && (desaName || kecName)) {
+              const pinPopupHtml = `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; padding: 3px 6px; color: #0f172a;">
+                ${desaName ? `<div style="font-size: 11.5px; font-weight: 800; color: #0f172a;">Desa ${desaName}</div>` : ''}
+                <div style="font-size: 10.5px; color: #475569; margin-top: 1px;">Kec. ${kecName}</div>
+              </div>`;
+              inspectionMarkerRef.current.bindPopup(pinPopupHtml, { closeButton: true, autoPan: false }).openPopup();
+            }
+
+            setSelectedItr({
+              lat: Number(e.latlng.lat.toFixed(5)),
+              lng: Number(e.latlng.lng.toFixed(5)),
+              desaName: desaName || undefined,
+              kecamatanName: kecName,
+              kodeWilayah: p.kode_zona || p.KODE_ZONA || aturan.kodeZona,
+              luasKm2: p.LUASHA ? Number((Number(p.LUASHA) / 100).toFixed(2)) : undefined,
+              zoneCode: aturan.kodeZona,
+              zoneName: aturan.namaKawasan,
+              category: aturan.category,
+              status: statusVal,
+              statusLabel: statusLabelVal,
+              kdbMax: aturan.intensitasBangunan?.kdbMax ?? (isLindung ? 0 : 60),
+              klbMax: aturan.intensitasBangunan?.klbMax ?? (isLindung ? 0 : 2.0),
+              kdhMin: aturan.intensitasBangunan?.kdhMin ?? (isLindung ? 90 : 20),
+              gsbMin: aturan.intensitasBangunan?.gsbMin ?? 5,
+              description: `${aturan.namaKawasan} (${aturan.luasTotal} - ${aturan.rujukanLuas}). Ketentuan pemanfaatan: ${aturan.rujukanPemanfaatan}.`,
+              permitRecommendations: aturan.ketentuanPemanfaatan.diperbolehkan || [],
+              aturan: aturan,
+              polygonProps: p,
+              isOutsideBoneBolango: false,
+              sourceLayer: sourceLayerLabel
+            });
+            setActiveDrawer(null);
+          }
+        });
+      }
+    });
+
+    const nextCounts: Record<string, number> = {};
+    for (const f of data.features || []) {
+      const classified = classifyPolaRuangFeature(f);
+      nextCounts[classified.code] = (nextCounts[classified.code] || 0) + 1;
+      if (classified.subCode) {
+        nextCounts[classified.subCode] = (nextCounts[classified.subCode] || 0) + 1;
+      }
+    }
+
+    return { layer, nextCounts, totalFeatures: Array.isArray(data.features) ? data.features.length : 0 };
+  };
+
+  // Check and auto-load Pola Ruang (RTRW & RDTR) and Struktur Ruang JSON from /public
+  useEffect(() => {
+    const fetchOptionalGeoJson = async (url: string) => {
+      try {
+        const res = await fetch(url);
+        if (!res.ok) return null;
+        const text = await res.text();
+        const data = JSON.parse(text);
+        return data && Array.isArray(data.features) && data.features.length > 0 ? data : null;
+      } catch {
+        return null;
+      }
+    };
+
+    fetchOptionalGeoJson('/pola_ruang.json')
+      .then((data) => {
+        if (!data) return;
+        if (polaRuangLayerRef.current && mapInstanceRef.current?.hasLayer(polaRuangLayerRef.current)) {
+          mapInstanceRef.current.removeLayer(polaRuangLayerRef.current);
+        }
+        const { layer, nextCounts, totalFeatures } = createPolaRuangGeoJsonLayer(
+          data,
+          'Rencana Tata Ruang Wilayah Kab. Purworejo'
+        );
+        polaRuangLayerRef.current = layer;
+        setPolaRuangCounts(nextCounts);
+        setPolaRuangTotalFeatures(totalFeatures);
+        setIsPolaRuangLoaded(true);
+        setPolaRuangFileName('pola_ruang.json');
+      })
+      .catch((err) => {
+        console.warn('Pola Ruang RTRW belum termuat:', err);
+      });
+
+    fetchOptionalGeoJson('/RDTR_PWJ-KTA.json')
+      .then((data) => {
+        if (!data) return;
+        const validFeatures = (data.features || []).filter(
+          (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+        );
+        if (validFeatures.length === 0) return;
+
+        const cleanData = { ...data, features: validFeatures };
+        if (rdtrPwjKtaLayerRef.current && mapInstanceRef.current?.hasLayer(rdtrPwjKtaLayerRef.current)) {
+          mapInstanceRef.current.removeLayer(rdtrPwjKtaLayerRef.current);
+        }
+        const { layer, totalFeatures } = createPolaRuangGeoJsonLayer(
+          cleanData,
+          'RDTR Perkotaan Purworejo-Kutoarjo'
+        );
+        rdtrPwjKtaLayerRef.current = layer;
+        setRdtrPwjKtaTotalFeatures(totalFeatures);
+        setIsRdtrPwjKtaLoaded(true);
+        setRdtrPwjKtaFileName('RDTR_PWJ-KTA.json');
+      })
+      .catch((err) => {
+        console.warn('RDTR Perkotaan Purworejo-Kutoarjo belum termuat:', err);
+      });
+
+    fetchOptionalGeoJson('/RDTR_Border.json')
+      .then((data) => {
+        if (!data) return;
+        const validFeatures = (data.features || []).filter(
+          (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+        );
+        if (validFeatures.length === 0) return;
+
+        const cleanData = { ...data, features: validFeatures };
+        if (rdtrYiaLayerRef.current && mapInstanceRef.current?.hasLayer(rdtrYiaLayerRef.current)) {
+          mapInstanceRef.current.removeLayer(rdtrYiaLayerRef.current);
+        }
+        const { layer, totalFeatures } = createPolaRuangGeoJsonLayer(
+          cleanData,
+          'RDTR Perbatasan Sekitar YIA'
+        );
+        rdtrYiaLayerRef.current = layer;
+        setRdtrYiaTotalFeatures(totalFeatures);
+        setIsRdtrYiaLoaded(true);
+        setRdtrYiaFileName('RDTR_Border.json');
+      })
+      .catch((err) => {
+        console.warn('RDTR Perbatasan Sekitar YIA belum termuat:', err);
+      });
+
+    fetchOptionalGeoJson('/struktur_ruang.json')
+      .then((data) => {
+        if (!data) return;
+        const validFeatures = (data.features || []).filter(
+          (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+        );
+        if (validFeatures.length === 0) return;
+
+        const cleanData = { ...data, features: validFeatures };
+        if (strukturRuangLayerRef.current && mapInstanceRef.current?.hasLayer(strukturRuangLayerRef.current)) {
+          mapInstanceRef.current.removeLayer(strukturRuangLayerRef.current);
+        }
+
+        const layer = L.geoJSON(cleanData, {
+          style: (feature) => getStrukturRuangFeatureStyle(feature),
+          pointToLayer: (feature, latlng) => getStrukturRuangPointMarker(feature, latlng),
+          onEachFeature: (feature, l) => {
+            const p = feature?.properties || {};
+            const name = p.NAMOBJ || p.NAMA_ || p.REMARK || 'Sistem Jaringan Transportasi';
+            const cat = p._srCategory
+              ? String(p._srCategory).replace(/_/g, ' ')
+              : 'Sistem Jaringan Transportasi';
+            l.bindTooltip(
+              `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; min-width: 175px; color: #0f172a; padding: 2px;">
+                <strong style="color: #0f172a; font-size: 12px; font-weight: 800; display: block; margin-bottom: 3px;">${name}</strong>
+                <div style="font-size: 10px; color: #475569; padding-top: 3px; border-top: 1px solid #f1f5f9; display: flex; align-items: center; gap: 4px;">
+                  <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background-color: #6366f1;"></span>
+                  <span style="font-weight: 600; text-transform: capitalize;">${cat}</span>
+                </div>
+              </div>`,
+              { sticky: true }
+            );
+          }
+        });
+        strukturRuangLayerRef.current = layer;
+        setStrukturRuangTotalFeatures(validFeatures.length);
+        setIsStrukturRuangLoaded(true);
+        setStrukturRuangFileName('struktur_ruang.json');
+      })
+      .catch((err) => {
+        console.warn('Struktur Ruang belum termuat:', err);
+      });
+
+    fetch('/assets/aistudio/Ketentuan_Pemanfaatan_RTRW_0c266888.csv')
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((csvText) => {
+        if (!csvText) return;
+        const parsed = parseKetentuanPemanfaatanCsv(csvText);
+        if (parsed.length > 0) {
+          setRtrwKetentuanRows(parsed);
+        }
+      })
+      .catch((err) => {
+        console.warn('Ketentuan Pemanfaatan RTRW CSV fallback digunakan:', err);
+      });
+  }, []);
+
+  // Direct File Upload for Pola Ruang Sub-Layers JSON
+  const handleUploadPolaSubLayerFile = (
+    subLayerKey: 'rtrw' | 'rdtr_pwj_kta' | 'rdtr_yia',
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file || !mapInstanceRef.current) return;
+    const currentMap = mapInstanceRef.current;
+    soundEffects.playSuccess();
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target?.result as string);
+        const validFeatures = (parsed?.features || []).filter(
+          (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+        );
+        if (!parsed || validFeatures.length === 0) {
+          setUploadError('File JSON Pola Ruang kosong atau tidak memiliki fitur GeoJSON.');
+          return;
+        }
+        const cleanData = { ...parsed, features: validFeatures };
+
+        if (subLayerKey === 'rtrw') {
+          if (polaRuangLayerRef.current && currentMap.hasLayer(polaRuangLayerRef.current)) {
+            currentMap.removeLayer(polaRuangLayerRef.current);
+          }
+          const { layer, nextCounts, totalFeatures } = createPolaRuangGeoJsonLayer(
+            cleanData,
+            'Rencana Tata Ruang Wilayah Kab. Purworejo'
+          );
+          polaRuangLayerRef.current = layer;
+          layer.addTo(currentMap);
+          setPolaRuangCounts(nextCounts);
+          setPolaRuangTotalFeatures(totalFeatures);
+          setIsPolaRuangLoaded(true);
+          setShowPolaRtrw(true);
+          setPolaRuangFileName(file.name);
+          currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+        } else if (subLayerKey === 'rdtr_pwj_kta') {
+          if (rdtrPwjKtaLayerRef.current && currentMap.hasLayer(rdtrPwjKtaLayerRef.current)) {
+            currentMap.removeLayer(rdtrPwjKtaLayerRef.current);
+          }
+          const { layer, totalFeatures } = createPolaRuangGeoJsonLayer(
+            cleanData,
+            'RDTR Perkotaan Purworejo-Kutoarjo'
+          );
+          rdtrPwjKtaLayerRef.current = layer;
+          layer.addTo(currentMap);
+          setRdtrPwjKtaTotalFeatures(totalFeatures);
+          setIsRdtrPwjKtaLoaded(true);
+          setShowPolaRdtrPwjKta(true);
+          setRdtrPwjKtaFileName(file.name);
+          currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+        } else {
+          if (rdtrYiaLayerRef.current && currentMap.hasLayer(rdtrYiaLayerRef.current)) {
+            currentMap.removeLayer(rdtrYiaLayerRef.current);
+          }
+          const { layer, totalFeatures } = createPolaRuangGeoJsonLayer(
+            cleanData,
+            'RDTR Perbatasan Sekitar YIA'
+          );
+          rdtrYiaLayerRef.current = layer;
+          layer.addTo(currentMap);
+          setRdtrYiaTotalFeatures(totalFeatures);
+          setIsRdtrYiaLoaded(true);
+          setShowPolaRdtrYia(true);
+          setRdtrYiaFileName(file.name);
+          currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+        }
+
+        if (strukturRuangLayerRef.current && currentMap.hasLayer(strukturRuangLayerRef.current)) {
+          strukturRuangLayerRef.current.bringToFront();
+        }
+        setShowPolaRuang(true);
+        setUploadError(null);
+      } catch (err) {
+        setUploadError('File JSON Pola Ruang tidak valid. Pastikan berformat GeoJSON WGS84.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // Direct File Upload for Struktur Ruang JSON
+  const handleUploadStrukturRuangFile = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !mapInstanceRef.current) return;
+    const currentMap = mapInstanceRef.current;
+    soundEffects.playSuccess();
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const parsed = JSON.parse(event.target?.result as string);
+        const validFeatures = (parsed?.features || []).filter(
+          (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+        );
+        if (validFeatures.length === 0) {
+          setUploadError('File JSON Struktur Ruang kosong atau tidak memiliki geometri GeoJSON yang valid.');
+          return;
+        }
+        const cleanData = { ...parsed, features: validFeatures };
+        if (strukturRuangLayerRef.current && currentMap.hasLayer(strukturRuangLayerRef.current)) {
+          currentMap.removeLayer(strukturRuangLayerRef.current);
+        }
+        const layer = L.geoJSON(cleanData, {
+          style: (feature) => getStrukturRuangFeatureStyle(feature),
+          pointToLayer: (feature, latlng) => getStrukturRuangPointMarker(feature, latlng),
+          onEachFeature: (feature, l) => {
+            const p = feature?.properties || {};
+            const name = p.NAMOBJ || p.NAMA_ || p.REMARK || p.FUNGSI || 'Struktur Ruang';
+            const cat = p._srCategory
+              ? String(p._srCategory).replace(/_/g, ' ')
+              : 'Sistem Jaringan Transportasi';
+            l.bindTooltip(
+              `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; min-width: 175px; color: #0f172a; padding: 2px;">
+                <strong style="color: #0f172a; font-size: 12px; font-weight: 800; display: block; margin-bottom: 3px;">${name}</strong>
+                <div style="font-size: 10px; color: #475569; padding-top: 3px; border-top: 1px solid #f1f5f9; display: flex; align-items: center; gap: 4px;">
+                  <span style="display: inline-block; width: 6px; height: 6px; border-radius: 50%; background-color: #6366f1;"></span>
+                  <span style="font-weight: 600; text-transform: capitalize;">${cat}</span>
+                </div>
+              </div>`,
+              { sticky: true }
+            );
+          }
+        });
+        strukturRuangLayerRef.current = layer;
+        layer.addTo(currentMap);
+        layer.bringToFront();
+        currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+        setStrukturRuangTotalFeatures(validFeatures.length);
+        setIsStrukturRuangLoaded(true);
+        setShowStrukturRuang(true);
+        setStrukturRuangFileName(file.name);
+        setUploadError(null);
+      } catch (err) {
+        setUploadError('File JSON Struktur Ruang tidak valid. Pastikan berformat GeoJSON WGS84.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  // Change Basemap
+  const handleChangeBasemap = (type: 'osm' | 'satelit' | 'positron' | 'topo') => {
+    setSelectedBasemap(type);
+    soundEffects.playClick();
+    if (!mapInstanceRef.current) return;
+
+    if (tileLayerRef.current) {
+      mapInstanceRef.current.removeLayer(tileLayerRef.current);
+    }
+
+    let url = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
+    let maxZoom = 19;
+
+    if (type === 'satelit') {
+      url = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+    } else if (type === 'positron') {
+      url = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+    } else if (type === 'topo') {
+      url = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
+      maxZoom = 17;
+    }
+
+    const newTile = L.tileLayer(url, { maxZoom }).addTo(mapInstanceRef.current);
+    tileLayerRef.current = newTile;
+  };
+
+  // Render Capital Markers (Bagian 2.B)
+  const renderCapitalMarkers = (layerGroup: L.LayerGroup) => {
+    layerGroup.clearLayers();
+
+    // Ibu Kota Kabupaten Purworejo: Simbol lingkaran dobel bersih tanpa panel label penutup
+    const regencyCapitalIcon = L.divIcon({
+      className: 'capital-kabupaten-marker',
+      html: `
+        <div style="position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer;">
+          <div style="
+            width: 20px;
+            height: 20px;
+            border-radius: 50%;
+            border: 2px solid #000000;
+            background: #ffffff;
+            box-shadow: 0 2px 5px rgba(0,0,0,0.4);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          ">
+            <div style="
+              width: 12px;
+              height: 12px;
+              border-radius: 50%;
+              border: 1.5px solid #000000;
+              display: flex;
+              align-items: center;
+              justify-content: center;
+            ">
+              <div style="width: 4px; height: 4px; border-radius: 50%; background: #000000;"></div>
+            </div>
+          </div>
+        </div>
+      `,
+      iconSize: [20, 20],
+      iconAnchor: [10, 10]
+    });
+
+    const purworejoMarker = L.marker([-7.7105, 110.0080], { icon: regencyCapitalIcon });
+    purworejoMarker.bindTooltip('<strong>Ibu Kota Kabupaten Purworejo</strong>', { sticky: true });
+    layerGroup.addLayer(purworejoMarker);
+
+    // Ibu Kota Kecamatan: Lingkaran tunggal dengan titik tengah
+    KECAMATAN_BONE_BOLANGO.forEach((kec) => {
+      if (kec.id === 'purworejo') return;
+
+      const subdistrictIcon = L.divIcon({
+        className: 'capital-kecamatan-marker',
+        html: `
+          <div style="
+            width: 15px;
+            height: 15px;
+            border-radius: 50%;
+            border: 1.8px solid #000000;
+            background: #ffffff;
+            box-shadow: 0 1px 4px rgba(0,0,0,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+          ">
+            <div style="width: 4px; height: 4px; border-radius: 50%; background: #000000;"></div>
+          </div>
+        `,
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+
+      const marker = L.marker(kec.center, { icon: subdistrictIcon });
+      marker.bindTooltip(`<span>Ibu Kota ${kec.name}</span>`, { sticky: true });
+      layerGroup.addLayer(marker);
+    });
+  };
+
+  // Administrasi layer clicks no longer open Panel Informasi Zonasi.
+
+  const createPinIcon = (color: string) => {
+    return L.divIcon({
+      className: 'custom-pin-marker',
+      html: `
+        <div style="position: relative; display: flex; flex-direction: column; align-items: center;">
+          <div style="
+            width: 30px;
+            height: 30px;
+            border-radius: 50% 50% 50% 0;
+            background: ${color};
+            transform: rotate(-45deg);
+            border: 2.5px solid #ffffff;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.35);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+          ">
+            <div style="width: 7px; height: 7px; background: white; border-radius: 50%; transform: rotate(45deg);"></div>
+          </div>
+        </div>
+      `,
+      iconSize: [30, 40],
+      iconAnchor: [15, 36]
+    });
+  };
+
+  // Zoom to Kecamatan
+  const handleFocusKecamatan = (codeName: string) => {
+    setSelectedKecamatanName(codeName);
+    soundEffects.playClick();
+    if (!mapInstanceRef.current) return;
+
+    const preset = findMatchingKecamatanPreset(codeName);
+    mapInstanceRef.current.flyTo(preset.center, preset.zoom, { duration: 1.2 });
+  };
+
+  // Reset to full Purworejo
+  const handleResetHome = () => {
+    soundEffects.playClick();
+    setSelectedKecamatanName('');
+    if (!mapInstanceRef.current) return;
+    if (desaGeoJsonLayerRef.current && desaGeoJsonLayerRef.current.getLayers().length > 0) {
+      mapInstanceRef.current.fitBounds(desaGeoJsonLayerRef.current.getBounds(), {
+        padding: [30, 30]
+      });
+    } else {
+      mapInstanceRef.current.fitBounds([[-7.91, 109.78], [-7.50, 110.16]], {
+        padding: [30, 30]
+      });
+    }
+  };
+
+  // Geolocation
+  const handleLocateUser = () => {
+    soundEffects.playClick();
+    if (!mapInstanceRef.current) return;
+    mapInstanceRef.current.locate({ setView: true, maxZoom: 14 });
+  };
+
+  // Parse Decimal or DMS coordinate query (e.g. "-7.7105, 110.0080" or "7°42'37.8\"S 110°00'28.8\"E")
+  const parseCoordinateInput = (raw: string): { lat: number; lng: number } | null => {
+    const trimmed = raw.trim();
+    if (!trimmed) return null;
+
+    // 1. Try DMS format with N/S and E/W
+    const dmsPattern = /(\d+(?:\.\d+)?)\s*[°º\s]\s*(\d+(?:\.\d+)?)?\s*['′’\s]?\s*(\d+(?:\.\d+)?)?\s*["″”]?\s*([NSEW])/gi;
+    const dmsMatches = Array.from(trimmed.matchAll(dmsPattern));
+    if (dmsMatches.length === 2) {
+      let latVal: number | null = null;
+      let lngVal: number | null = null;
+      for (const m of dmsMatches) {
+        const deg = parseFloat(m[1] || '0');
+        const min = parseFloat(m[2] || '0');
+        const sec = parseFloat(m[3] || '0');
+        const dir = (m[4] || '').toUpperCase();
+        if (Number.isNaN(deg) || Number.isNaN(min) || Number.isNaN(sec)) continue;
+        const dd = (deg + min / 60 + sec / 3600) * (dir === 'S' || dir === 'W' ? -1 : 1);
+        if (dir === 'N' || dir === 'S') latVal = dd;
+        if (dir === 'E' || dir === 'W') lngVal = dd;
+      }
+      if (latVal !== null && lngVal !== null && Math.abs(latVal) <= 90 && Math.abs(lngVal) <= 180) {
+        return { lat: latVal, lng: lngVal };
+      }
+    }
+
+    // 2. Try Decimal Degrees
+    let normalized = trimmed;
+    if (normalized.includes(';')) {
+      normalized = normalized
+        .split(';')
+        .map((part) => part.trim().replace(',', '.'))
+        .join(' ');
+    } else if (/^-?\d+,\d+\s+-?\d+,\d+$/.test(normalized)) {
+      normalized = normalized.replace(/,/g, '.');
+    } else {
+      normalized = normalized.replace(/,/g, ' ');
+    }
+
+    const tokens = normalized.split(/\s+/).filter(Boolean);
+    if (tokens.length !== 2) return null;
+
+    const first = Number(tokens[0]);
+    const second = Number(tokens[1]);
+    if (!Number.isFinite(first) || !Number.isFinite(second)) return null;
+
+    let lat = first;
+    let lng = second;
+    if (Math.abs(first) > 90 && Math.abs(second) <= 90) {
+      lat = second;
+      lng = first;
+    }
+
+    if (lat < -90 || lat > 90 || lng < -180 || lng > 180) return null;
+    return { lat, lng };
+  };
+
+  // Ray-casting point-in-polygon helper for GeoJSON Polygon & MultiPolygon
+  const isPointInRing = (lng: number, lat: number, ring: number[][]): boolean => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const xi = ring[i][0];
+      const yi = ring[i][1];
+      const xj = ring[j][0];
+      const yj = ring[j][1];
+      const intersect = yi > lat !== yj > lat && lng < ((xj - xi) * (lat - yi)) / (yj - yi) + xi;
+      if (intersect) inside = !inside;
+    }
+    return inside;
+  };
+
+  const isPointInPolygonCoords = (lng: number, lat: number, rings: number[][][]): boolean => {
+    if (!rings.length || !isPointInRing(lng, lat, rings[0])) return false;
+    for (let i = 1; i < rings.length; i++) {
+      if (isPointInRing(lng, lat, rings[i])) return false;
+    }
+    return true;
+  };
+
+  const findFeatureAtCoordinate = (geoJsonLayer: L.GeoJSON | null, lat: number, lng: number): any | null => {
+    if (!geoJsonLayer) return null;
+    let matched: any | null = null;
+    const targetLatLng = L.latLng(lat, lng);
+
+    geoJsonLayer.eachLayer((subLayer: any) => {
+      if (matched) return;
+      if (typeof subLayer.getBounds === 'function') {
+        const bounds = subLayer.getBounds();
+        if (bounds && !bounds.contains(targetLatLng)) return;
+      }
+      const geom = subLayer.feature?.geometry;
+      if (!geom) return;
+      if (geom.type === 'Polygon' && isPointInPolygonCoords(lng, lat, geom.coordinates || [])) {
+        matched = subLayer.feature;
+      } else if (geom.type === 'MultiPolygon') {
+        for (const polyCoords of geom.coordinates || []) {
+          if (isPointInPolygonCoords(lng, lat, polyCoords)) {
+            matched = subLayer.feature;
+            break;
+          }
+        }
+      }
+    });
+    return matched;
+  };
+
+  const handleSearchCoordinate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseCoordinateInput(coordQuery);
+    if (!parsed) {
+      setCoordSearchError('Format koordinat tidak valid. Contoh: -7.7105, 110.0080');
+      return;
+    }
+
+    setCoordSearchError(null);
+    soundEffects.playClick();
+
+    const map = mapInstanceRef.current;
+    if (!map) return;
+
+    const { lat, lng } = parsed;
+    const targetLatLng = L.latLng(lat, lng);
+    map.flyTo(targetLatLng, Math.max(map.getZoom(), 16), { duration: 0.9 });
+
+    const matchedDesa = findFeatureAtCoordinate(desaGeoJsonLayerRef.current, lat, lng);
+    const matchedRdtrYia =
+      showPolaRuang && showPolaRdtrYia
+        ? findFeatureAtCoordinate(rdtrYiaLayerRef.current, lat, lng)
+        : null;
+    const matchedRdtrPwjKta =
+      !matchedRdtrYia && showPolaRuang && showPolaRdtrPwjKta
+        ? findFeatureAtCoordinate(rdtrPwjKtaLayerRef.current, lat, lng)
+        : null;
+    const matchedRtrw =
+      !matchedRdtrYia && !matchedRdtrPwjKta && showPolaRuang && showPolaRtrw
+        ? findFeatureAtCoordinate(polaRuangLayerRef.current, lat, lng)
+        : null;
+    const matchedPola = matchedRdtrYia || matchedRdtrPwjKta || matchedRtrw;
+    const matchedPolaSource = matchedRdtrYia
+      ? 'RDTR Perbatasan Sekitar YIA'
+      : matchedRdtrPwjKta
+      ? 'RDTR Perkotaan Purworejo-Kutoarjo'
+      : 'Rencana Tata Ruang Wilayah Kab. Purworejo';
+
+    const desaProps = matchedDesa?.properties || {};
+    const desaName = desaProps.WADMKD
+      ? String(desaProps.WADMKD)
+      : desaProps.WADMKK
+      ? String(desaProps.WADMKK)
+      : '';
+    const kecName = desaProps.WADMKC
+      ? String(desaProps.WADMKC)
+      : matchedPola?.properties?.WADMKC || matchedPola?.properties?.KECAMATAN || '';
+
+    if (kecName) {
+      setSelectedKecamatanName(kecName);
+    }
+
+    let pinColor = '#2563eb';
+    let popupContent = `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; padding: 3px 6px; color: #0f172a; min-width: 170px;">
+      <div style="font-size: 11px; font-weight: 800; color: #0f172a;">Titik Koordinat</div>
+      <div style="font-size: 10.5px; font-family: monospace; color: #2563eb; margin-top: 2px;">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>
+      <div style="font-size: 9.5px; color: #64748b;">${toDMS(lat, true)} ${toDMS(lng, false)}</div>
+      ${desaName || kecName ? `<div style="font-size: 10.5px; color: #334155; margin-top: 4px; padding-top: 4px; border-top: 1px solid #e2e8f0;">${desaName ? `<strong>Desa ${desaName}</strong>` : ''}${desaName && kecName ? '<br/>' : ''}${kecName ? `Kec. ${kecName}` : ''}</div>` : ''}
+    </div>`;
+
+    if (matchedPola) {
+      const p = matchedPola.properties || {};
+      const aturan = getAturanZonasi(matchedPola);
+      const isRdtr = matchedPolaSource.toLowerCase().includes('rdtr');
+      const isLindung = aturan.category === 'Kawasan Lindung';
+      const isKonservasi =
+        aturan.kodeZona === 'HL' ||
+        aturan.kodeZona === 'SP' ||
+        aturan.kodeZona === 'EM' ||
+        aturan.kodeZona === 'SPS' ||
+        aturan.kodeZona === 'CB';
+      const statusVal: 'SESUAI' | 'BERSYARAT' | 'TIDAK_DIIZINKAN' =
+        isKonservasi || isLindung ? 'BERSYARAT' : 'SESUAI';
+      const statusLabelVal = isRdtr
+        ? isLindung
+          ? `Pemanfaatan Bersyarat Ketat (Berdasarkan ${matchedPolaSource})`
+          : `Berdasarkan ${matchedPolaSource}`
+        : isLindung
+        ? 'Pemanfaatan Bersyarat Ketat (Berdasarkan RTRW Kab. Purworejo)'
+        : 'Berdasarkan RTRW Kab. Purworejo';
+
+      pinColor = aturan.color || '#2563eb';
+      popupContent = `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; padding: 3px 6px; color: #0f172a; min-width: 185px;">
+        <div style="font-size: 11px; font-weight: 800; color: #0f172a;">[${aturan.kodeZona}] ${aturan.namaKawasan}</div>
+        <div style="font-size: 10.5px; font-family: monospace; color: #2563eb; margin-top: 2px;">${lat.toFixed(5)}, ${lng.toFixed(5)}</div>
+        ${desaName || kecName ? `<div style="font-size: 10.5px; color: #334155; margin-top: 4px; padding-top: 4px; border-top: 1px solid #e2e8f0;">${desaName ? `<strong>Desa ${desaName}</strong>` : ''}${desaName && kecName ? ' &bull; ' : ''}${kecName ? `Kec. ${kecName}` : ''}</div>` : ''}
+      </div>`;
+
+      setSelectedItr({
+        lat: Number(lat.toFixed(5)),
+        lng: Number(lng.toFixed(5)),
+        desaName: desaName || undefined,
+        kecamatanName: kecName || 'Kabupaten Purworejo',
+        kodeWilayah: p.kode_zona || p.KODE_ZONA || aturan.kodeZona,
+        luasKm2: p.LUASHA ? Number((Number(p.LUASHA) / 100).toFixed(2)) : undefined,
+        zoneCode: aturan.kodeZona,
+        zoneName: aturan.namaKawasan,
+        category: aturan.category,
+        status: statusVal,
+        statusLabel: statusLabelVal,
+        kdbMax: aturan.intensitasBangunan?.kdbMax ?? (isLindung ? 0 : 60),
+        klbMax: aturan.intensitasBangunan?.klbMax ?? (isLindung ? 0 : 2.0),
+        kdhMin: aturan.intensitasBangunan?.kdhMin ?? (isLindung ? 90 : 20),
+        gsbMin: aturan.intensitasBangunan?.gsbMin ?? 5,
+        description: `${aturan.namaKawasan} (${aturan.luasTotal} - ${aturan.rujukanLuas}). Ketentuan pemanfaatan: ${aturan.rujukanPemanfaatan}.`,
+        permitRecommendations: aturan.ketentuanPemanfaatan.diperbolehkan || [],
+        aturan: aturan,
+        polygonProps: p,
+        isOutsideBoneBolango: false,
+        sourceLayer: matchedPolaSource
+      });
+      setActiveDrawer(null);
+    } else {
+      setSelectedItr(null);
+    }
+
+    if (inspectionMarkerRef.current) {
+      map.removeLayer(inspectionMarkerRef.current);
+      inspectionMarkerRef.current = null;
+    }
+
+    const marker = L.marker(targetLatLng, { icon: createPinIcon(pinColor) })
+      .addTo(map)
+      .bindPopup(popupContent, { closeButton: true, autoPan: false })
+      .openPopup();
+    inspectionMarkerRef.current = marker;
+  };
+
+  // Upload Spasial Handler (GeoJSON file picker)
+  const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !mapInstanceRef.current) return;
+    soundEffects.playSuccess();
+    setUploadedFileName(file.name);
+
+    const reader = new FileReader();
+    reader.onload = (event) => {
+      try {
+        const text = event.target?.result as string;
+        const parsed = JSON.parse(text);
+
+        if (!mapInstanceRef.current) return;
+        const currentMap = mapInstanceRef.current;
+
+        if (uploadedLayerRef.current && currentMap.hasLayer(uploadedLayerRef.current)) {
+          currentMap.removeLayer(uploadedLayerRef.current);
+        }
+
+        const newLayer = L.geoJSON(parsed, {
+          style: {
+            color: '#dc2626',
+            weight: 2,
+            fillColor: '#ef4444',
+            fillOpacity: 0.5
+          }
+        }).addTo(currentMap);
+
+        uploadedLayerRef.current = newLayer;
+        currentMap.fitBounds(newLayer.getBounds(), { padding: [40, 40] });
+        setUploadError(null);
+        setIsUploadModalOpen(false);
+      } catch (err) {
+        setUploadError('File JSON/GeoJSON tidak valid. Pastikan file berformat GeoJSON yang benar.');
+      }
+    };
+    reader.readAsText(file);
+  };
+
+  return (
+    <div className="relative w-screen h-screen bg-[#f1f5f9] text-slate-900 flex flex-col overflow-hidden font-sans select-none">
+      {/* =========================================================================
+          1. CLEAN TOP HEADER BAR (MODERN & SLIM)
+         ========================================================================= */}
+      <header className="relative z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 py-2.5 flex items-center justify-between gap-3 shadow-xs font-sans">
+        {/* Left: Back & Branding */}
+        <div className="flex items-center gap-3">
+          <button
+            onClick={() => {
+              soundEffects.playClick();
+              onBackToHome();
+            }}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-all cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-blue-600" />
+            <span>Kembali</span>
+          </button>
+
+          <div className="flex items-center gap-2 pl-3 border-l border-slate-200">
+            <img
+              src="/assets/aistudio/Logo_Kabupaten_Purworejo_75094340.png"
+              alt="Lambang Kabupaten Purworejo"
+              className="w-8 h-8 object-contain shrink-0"
+            />
+            <div>
+              <h1 className="font-bold text-xs sm:text-sm text-slate-900 leading-tight">
+                WebGIS Tata Ruang &bull; <span className="text-blue-600 font-extrabold">Purworejo</span>
+              </h1>
+              <span className="text-[10px] text-slate-500 font-medium">
+                {showPolaRuang || mapTheme === 'pola_ruang'
+                  ? 'Peta Pola Ruang & Administrasi'
+                  : mapTheme === 'struktur_ruang'
+                  ? 'Peta Struktur Ruang'
+                  : 'Peta Administrasi'} &bull; Perda No. 10 Tahun 2021
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* Right: Quick Status & Theme Pill */}
+        <div className="flex items-center gap-2">
+          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">
+            <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
+            16 Kecamatan Terintegrasi
+          </span>
+
+          <button
+            onClick={() => {
+              soundEffects.playClick();
+              setActiveDrawer(activeDrawer === 'layer' ? null : 'layer');
+            }}
+            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+          >
+            <Sliders className="w-3.5 h-3.5 text-blue-400" />
+            <span className="hidden sm:inline">Panel Layer</span>
+          </button>
+        </div>
+      </header>
+
+      {/* =========================================================================
+          2. MAP CANVAS (FULL VIEWPORT) + FLOATING TOOLBARS
+         ========================================================================= */}
+      <div className="relative flex-1 w-full h-full overflow-hidden">
+        {/* LEAFLET MAP ELEMENT */}
+        <div ref={mapContainerRef} className="w-full h-full absolute inset-0 z-10" />
+
+        {/* -----------------------------------------------------------------------
+            A. TOP-CENTER FLOATING REGION BADGE (MATCHING REFERENCE IMAGE 1 & 2)
+           ----------------------------------------------------------------------- */}
+        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+          <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl px-6 py-2 shadow-lg flex flex-col items-center">
+            <span className="font-black text-xs sm:text-sm tracking-wider uppercase text-slate-900 font-sans">
+              KABUPATEN PURWOREJO
+            </span>
+            <span className="text-[10px] font-medium text-slate-500 tracking-normal">
+              Provinsi Jawa Tengah &bull; RTRW 2021–2041
+            </span>
+          </div>
+        </div>
+
+        {/* -----------------------------------------------------------------------
+            A2. KOTAK PENCARIAN KOORDINAT DI MUKA PETA
+           ----------------------------------------------------------------------- */}
+        <div className="absolute top-[76px] left-16 right-4 sm:right-auto sm:w-[320px] lg:top-4 lg:left-16 lg:w-[320px] z-20">
+          <form
+            onSubmit={handleSearchCoordinate}
+            className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl p-1.5 shadow-lg flex items-center gap-1.5"
+          >
+            <div className="pl-2 text-blue-600 shrink-0" aria-hidden="true">
+              <MapPin className="w-4 h-4" />
+            </div>
+            <input
+              type="text"
+              value={coordQuery}
+              onChange={(e) => {
+                setCoordQuery(e.target.value);
+                if (coordSearchError) setCoordSearchError(null);
+              }}
+              placeholder="Cari koordinat (-7.7105, 110.0080)"
+              aria-label="Cari berdasarkan koordinat"
+              className="flex-1 min-w-0 bg-transparent text-xs font-mono text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:outline-none py-1.5"
+            />
+            {coordQuery && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCoordQuery('');
+                  setCoordSearchError(null);
+                  if (inspectionMarkerRef.current && mapInstanceRef.current) {
+                    mapInstanceRef.current.removeLayer(inspectionMarkerRef.current);
+                    inspectionMarkerRef.current = null;
+                  }
+                }}
+                aria-label="Bersihkan pencarian koordinat"
+                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            )}
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0 shadow-2xs"
+            >
+              <Search className="w-3 h-3" />
+              <span>Cari</span>
+            </button>
+          </form>
+          {coordSearchError && (
+            <div className="mt-1.5 bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-700 text-[10.5px] font-medium px-3 py-1.5 rounded-xl shadow-sm flex items-center justify-between gap-2">
+              <span>{coordSearchError}</span>
+              <button
+                type="button"
+                onClick={() => setCoordSearchError(null)}
+                aria-label="Tutup peringatan koordinat"
+                className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
+              >
+                <X className="w-3 h-3" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* -----------------------------------------------------------------------
+            B. LEFT GIS FLOATING TOOLBARS (MATCHING REFERENCE IMAGE 1)
+           ----------------------------------------------------------------------- */}
+        {/* Top-Left Tool Group */}
+        <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5">
+          <div className="bg-white rounded-xl shadow-md border border-slate-200/80 p-1 flex flex-col gap-1">
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                mapInstanceRef.current?.zoomIn();
+              }}
+              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              title="Perbesar (Zoom In)"
+            >
+              <Plus className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                mapInstanceRef.current?.zoomOut();
+              }}
+              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              title="Perkecil (Zoom Out)"
+            >
+              <Minus className="w-4 h-4" />
+            </button>
+          </div>
+
+          <div className="bg-white rounded-xl shadow-md border border-slate-200/80 p-1 flex flex-col gap-1">
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                handleResetHome();
+              }}
+              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              title="Home (Fokus Seluruh Wilayah)"
+            >
+              <Home className="w-4 h-4 text-blue-600" />
+            </button>
+            <button
+              onClick={handleLocateUser}
+              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              title="Lokasi Saya (GPS)"
+            >
+              <LocateFixed className="w-4 h-4" />
+            </button>
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                handleResetHome();
+              }}
+              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              title="Reset Orientasi Peta"
+            >
+              <RotateCcw className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+
+        {/* -----------------------------------------------------------------------
+            C. BOTTOM-LEFT FLOATING: UPLOAD SPASIAL (MATCHING REFERENCE IMAGE 1)
+           ----------------------------------------------------------------------- */}
+        <div className="absolute bottom-5 left-4 z-20 hidden sm:block">
+          <button
+            type="button"
+            onClick={() => {
+              soundEffects.playClick();
+              setUploadError(null);
+              setIsUploadModalOpen(true);
+            }}
+            className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl p-2.5 pr-4 shadow-lg flex items-center gap-3 cursor-pointer hover:shadow-xl transition-all group"
+          >
+            <div className="w-8 h-8 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-xs group-hover:scale-105 transition-transform">
+              <UploadCloud className="w-4 h-4" />
+            </div>
+            <div className="text-left">
+              <div className="text-xs font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
+                {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Coba Upload Spasial'}
+              </div>
+              <div className="text-[10px] text-slate-500 font-mono">
+                GeoJSON &bull; JSON WGS84
+              </div>
+            </div>
+          </button>
+        </div>
+
+        {uploadError && (
+          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 bg-rose-50 border border-rose-300 text-rose-900 px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-3 text-xs font-semibold">
+            <span>{uploadError}</span>
+            <button
+              type="button"
+              onClick={() => setUploadError(null)}
+              aria-label="Tutup pesan kesalahan unggah"
+              className="p-1 rounded hover:bg-rose-100 text-rose-700 cursor-pointer"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
+        {/* -----------------------------------------------------------------------
+            D. CENTER-BOTTOM FLOATING CAPSULE DOCK (MATCHING REFERENCE IMAGE 1 & 2)
+           ----------------------------------------------------------------------- */}
+        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20">
+          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-2 py-1.5 shadow-xl flex items-center gap-1.5 sm:gap-2">
+            {/* 1. Basemap */}
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                setActiveDrawer(activeDrawer === 'basemap' ? null : 'basemap');
+              }}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                activeDrawer === 'basemap'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              <span>Basemap</span>
+            </button>
+
+            {/* 2. Legenda */}
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                setActiveDrawer(activeDrawer === 'legenda' ? null : 'legenda');
+              }}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                activeDrawer === 'legenda'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>Legenda</span>
+            </button>
+
+            {/* 3. Layer (Active in Image 2) */}
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                setActiveDrawer(activeDrawer === 'layer' ? null : 'layer');
+              }}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                activeDrawer === 'layer'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <FolderTree className="w-3.5 h-3.5" />
+              <span>Layer</span>
+            </button>
+
+            {/* 4. Tematik */}
+            <button
+              onClick={() => {
+                soundEffects.playClick();
+                setActiveDrawer(activeDrawer === 'tematik' ? null : 'tematik');
+              }}
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+                activeDrawer === 'tematik'
+                  ? 'bg-blue-600 text-white shadow-xs'
+                  : 'text-slate-700 hover:bg-slate-100'
+              }`}
+            >
+              <MapIcon className="w-3.5 h-3.5" />
+              <span>Tematik</span>
+            </button>
+          </nav>
+        </div>
+
+        {/* -----------------------------------------------------------------------
+            E. BOTTOM-RIGHT LIVE COORDINATES (MATCHING REFERENCE IMAGE 1)
+           ----------------------------------------------------------------------- */}
+        <div className="absolute bottom-4 right-4 z-20 hidden md:block pointer-events-none">
+          <div className="bg-white/90 backdrop-blur-md border border-slate-200/90 rounded-lg px-2.5 py-1.5 shadow-sm text-right font-mono text-[10px] text-slate-600 leading-tight">
+            <div>
+              XY: <span className="font-bold text-slate-800">{cursorCoords.lat}, {cursorCoords.lng}</span>
+            </div>
+            <div className="text-[9px] text-slate-500">
+              DMS: {toDMS(cursorCoords.lat, true)} {toDMS(cursorCoords.lng, false)}
+            </div>
+            <div className="text-[8px] text-slate-400 mt-0.5">
+              Skala 1:50.000 &bull; Leaflet &bull; &copy; OpenStreetMap
+            </div>
+          </div>
+        </div>
+
+        {/* -----------------------------------------------------------------------
+            F. PANEL INFORMASI ZONASI (SIDEBAR / POP-UP DI SISI KANAN LAYAR)
+            Berdasarkan PERDA Kabupaten Purworejo No. 10 Tahun 2021
+           ----------------------------------------------------------------------- */}
+        {selectedItr && (
+          <aside className="fixed sm:absolute top-14 sm:top-16 bottom-3 right-0 sm:right-4 md:right-6 w-full sm:w-[410px] md:w-[450px] z-40 max-h-[calc(100vh-76px)] flex flex-col bg-white/98 backdrop-blur-xl border border-slate-300 rounded-none sm:rounded-3xl shadow-2xl overflow-hidden font-sans animate-in fade-in slide-in-from-right duration-250 select-text">
+            {/* 1. STICKY HEADER DENGAN TOMBOL TUTUP (X) */}
+            <div className="p-4 sm:p-4.5 border-b border-slate-200 bg-white/95 backdrop-blur-md flex items-start justify-between gap-3 shrink-0">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2 mb-1 flex-wrap">
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
+                    {selectedItr.sourceLayer?.toLowerCase().includes('rdtr')
+                      ? 'RDTR KAB. PURWOREJO'
+                      : 'PERDA NO. 10 TAHUN 2021'}
+                  </span>
+                  <span className="text-[10px] text-slate-500 font-bold uppercase">
+                    {selectedItr.sourceLayer || 'RTRW KABUPATEN PURWOREJO'}
+                  </span>
+                </div>
+                <h2 className="text-base sm:text-lg font-black text-slate-900 leading-tight">
+                  Panel Informasi Zonasi
+                </h2>
+              </div>
+              <button
+                onClick={() => {
+                  soundEffects.playClick();
+                  setSelectedItr(null);
+                }}
+                title="Tutup (X)"
+                aria-label="Tutup Panel Informasi"
+                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-2xs"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* 2. SCROLLABLE BODY (FORMAT TEKS TEBAL & BULLET POINTS) */}
+            {(() => {
+              const isRdtrSubLayer = Boolean(selectedItr.sourceLayer?.toLowerCase().includes('rdtr'));
+              return (
+                <div className="flex-1 overflow-y-auto p-4 sm:p-5 space-y-4 text-xs text-slate-800 leading-relaxed no-scrollbar">
+
+                  {/* KOLOM ZONASI (KODE ZONA, NAMA KAWASAN & TITIK KOORDINAT UNTUK RDTR) */}
+                  <div className="p-3.5 rounded-2xl border bg-slate-50/80 border-slate-200 flex items-start gap-3 shadow-2xs">
+                    <div
+                      className="w-13 h-13 rounded-xl flex items-center justify-center font-black text-white text-base shadow-sm shrink-0 border border-black/20"
+                      style={{ backgroundColor: selectedItr.aturan?.color || '#2563eb' }}
+                    >
+                      {selectedItr.aturan?.kodeZona || selectedItr.zoneCode}
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center justify-between gap-1 mb-0.5">
+                        <span className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                          Kode Zona: <strong>&quot;{selectedItr.aturan?.kodeZona || selectedItr.zoneCode}&quot;</strong>
+                        </span>
+                        <span className="text-[10px] font-bold text-slate-500">
+                          {selectedItr.aturan?.category || selectedItr.category}
+                        </span>
+                      </div>
+                      <h3 className="font-black text-sm sm:text-base text-slate-950 leading-snug">
+                        {selectedItr.aturan?.namaKawasan || selectedItr.zoneName}
+                      </h3>
+                      <div className="mt-1.5 flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10.5px] font-black ${
+                            selectedItr.status === 'SESUAI'
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : selectedItr.status === 'BERSYARAT'
+                              ? 'bg-amber-100 text-amber-900 border border-amber-300'
+                              : 'bg-rose-100 text-rose-900 border border-rose-300'
+                          }`}
+                        >
+                          {selectedItr.status === 'SESUAI' ? '✓ ' : selectedItr.status === 'BERSYARAT' ? '⚠️ ' : '⛔ '}
+                          {selectedItr.statusLabel}
+                        </span>
+                      </div>
+
+                      <div className="mt-2.5 pt-2 border-t border-slate-200/80 text-[11px] font-mono text-slate-700 space-y-0.5">
+                        <div>
+                          <strong className="font-sans text-slate-800">Titik Koordinat:</strong>{' '}
+                          {Math.abs(selectedItr.lat)}&deg; {selectedItr.lat < 0 ? 'S' : 'N'}, {selectedItr.lng}&deg; E
+                        </div>
+                        {(selectedItr.desaName || selectedItr.kecamatanName) && (
+                          <div className="font-sans text-[11px] text-slate-600">
+                            <strong>Wilayah:</strong>{' '}
+                            {selectedItr.desaName ? `Desa ${selectedItr.desaName}, Kec. ` : ''}
+                            {selectedItr.kecamatanName}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* KETENTUAN PEMANFAATAN */}
+                  {isRdtrSubLayer ? (
+                    <div className="border border-slate-200 rounded-2xl p-4 bg-white shadow-2xs space-y-3">
+                      <div className="flex items-center justify-between pb-1.5 border-b border-slate-100">
+                        <h4 className="font-black text-xs uppercase tracking-wide text-slate-900">
+                          Ketentuan Pemanfaatan
+                        </h4>
+                        <span className="text-[10px] font-mono font-bold text-slate-500">
+                          ITBX RDTR
+                        </span>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={handleOpenItbxModal}
+                        className="w-full py-3 px-4 rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-bold text-xs flex items-center justify-between gap-2 shadow-sm transition-colors cursor-pointer"
+                      >
+                        <span className="inline-flex items-center gap-2">
+                          <BookOpen className="w-4 h-4 shrink-0" />
+                          <span>Cek Ketentuan ITBX</span>
+                        </span>
+                        <ChevronRight className="w-4 h-4 shrink-0" />
+                      </button>
+                    </div>
+                  ) : (() => {
+                    const rtrwCsvKetentuan = getKetentuanPemanfaatanForRtrwZone(
+                      rtrwKetentuanRows,
+                      selectedItr.aturan?.kodeZona || selectedItr.zoneCode,
+                      selectedItr.polygonProps?.NAMOBJ
+                    );
+                    const categoryStyles: Record<
+                      number,
+                      { box: string; title: string; dot: string; text: string; badge: string }
+                    > = {
+                      1: {
+                        box: 'bg-emerald-50/70 border-emerald-200 text-emerald-950',
+                        title: 'text-emerald-900',
+                        dot: 'bg-emerald-600',
+                        text: 'text-emerald-950',
+                        badge: 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                      },
+                      3: {
+                        box: 'bg-sky-50/70 border-sky-200 text-sky-950',
+                        title: 'text-sky-900',
+                        dot: 'bg-sky-600',
+                        text: 'text-sky-950',
+                        badge: 'bg-sky-100 text-sky-800 border-sky-200'
+                      },
+                      2: {
+                        box: 'bg-amber-50/70 border-amber-200 text-amber-950',
+                        title: 'text-amber-900',
+                        dot: 'bg-amber-600',
+                        text: 'text-amber-950',
+                        badge: 'bg-amber-100 text-amber-800 border-amber-200'
+                      },
+                      4: {
+                        box: 'bg-orange-50/70 border-orange-200 text-orange-950',
+                        title: 'text-orange-900',
+                        dot: 'bg-orange-600',
+                        text: 'text-orange-950',
+                        badge: 'bg-orange-100 text-orange-800 border-orange-200'
+                      },
+                      5: {
+                        box: 'bg-rose-50/70 border-rose-200 text-rose-950',
+                        title: 'text-rose-900',
+                        dot: 'bg-rose-600',
+                        text: 'text-rose-950',
+                        badge: 'bg-rose-100 text-rose-800 border-rose-200'
+                      }
+                    };
+
+                    return (
+                      <div className="border border-slate-200 rounded-2xl p-4 bg-white shadow-2xs space-y-3">
+                        <div className="flex items-start justify-between gap-2 pb-1.5 border-b border-slate-100">
+                          <div>
+                            <h4 className="font-black text-xs uppercase tracking-wide text-slate-900">
+                              Ketentuan Pemanfaatan
+                            </h4>
+                            {rtrwCsvKetentuan && (
+                              <p className="text-[10px] text-slate-500 mt-0.5 font-medium">
+                                {rtrwCsvKetentuan.kawasanLabel} ({rtrwCsvKetentuan.totalItems} ketentuan)
+                              </p>
+                            )}
+                          </div>
+                          {(rtrwCsvKetentuan?.rujukanSummary || selectedItr.aturan?.rujukanPemanfaatan) && (
+                            <span className="text-[10px] font-mono font-bold text-slate-600 bg-slate-100 px-2 py-0.5 rounded-md border border-slate-200 shrink-0">
+                              {rtrwCsvKetentuan?.rujukanSummary || `Rujukan: ${selectedItr.aturan?.rujukanPemanfaatan}`}
+                            </span>
+                          )}
+                        </div>
+
+                        {rtrwCsvKetentuan ? (
+                          <div className="space-y-2.5">
+                            {rtrwCsvKetentuan.groups.map((group) => {
+                              const style = categoryStyles[group.kodeKategori] || categoryStyles[2];
+                              return (
+                                <div
+                                  key={group.kodeKategori}
+                                  className={`p-3 rounded-xl border ${style.box}`}
+                                >
+                                  <div className="flex items-center justify-between gap-2 mb-2">
+                                    <strong className={`${style.title} text-xs flex items-center gap-1.5`}>
+                                      <span className={`w-2 h-2 rounded-full ${style.dot} shrink-0`} />
+                                      <span>{group.kategori}:</span>
+                                    </strong>
+                                    <span className={`text-[9.5px] font-mono font-bold px-1.5 py-0.5 rounded border ${style.badge}`}>
+                                      {group.items.length} butir
+                                    </span>
+                                  </div>
+                                  <ul className={`space-y-2 text-[11px] ${style.text}`}>
+                                    {group.items.map((item) => (
+                                      <li
+                                        key={item.no}
+                                        className="leading-snug pl-2.5 border-l-2 border-current/25"
+                                      >
+                                        <div className="font-semibold">{item.kegiatan}</div>
+                                        {item.syaratCatatan && (
+                                          <div className="text-[10px] opacity-85 mt-0.5 font-normal">
+                                            Syarat/Catatan: {item.syaratCatatan}
+                                          </div>
+                                        )}
+                                        <div className="text-[9.5px] font-mono opacity-70 mt-0.5">
+                                          Rujukan: {item.rujukan}
+                                        </div>
+                                      </li>
+                                    ))}
+                                  </ul>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <>
+                            {/* Fallback untuk zona lindung yang belum tercantum di CSV */}
+                            {selectedItr.aturan?.ketentuanPemanfaatan?.diperbolehkan && selectedItr.aturan.ketentuanPemanfaatan.diperbolehkan.length > 0 && (
+                              <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 text-emerald-950">
+                                <strong className="text-emerald-900 text-xs flex items-center gap-1.5 mb-1.5">
+                                  <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
+                                  Diperbolehkan:
+                                </strong>
+                                <ul className="list-disc list-inside space-y-1 text-[11px] text-emerald-950 pl-1 font-medium">
+                                  {selectedItr.aturan.ketentuanPemanfaatan.diperbolehkan.map((item, idx) => (
+                                    <li key={idx} className="leading-snug">
+                                      <strong>{item}</strong>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {selectedItr.aturan?.ketentuanPemanfaatan?.diperbolehkanBersyarat && selectedItr.aturan.ketentuanPemanfaatan.diperbolehkanBersyarat.length > 0 && (
+                              <div className="p-3 rounded-xl bg-amber-50/70 border border-amber-200 text-amber-950">
+                                <strong className="text-amber-900 text-xs flex items-center gap-1.5 mb-1.5">
+                                  <span className="w-2 h-2 rounded-full bg-amber-600"></span>
+                                  Diperbolehkan Bersyarat:
+                                </strong>
+                                <ul className="list-disc list-inside space-y-1 text-[11px] text-amber-950 pl-1 font-medium">
+                                  {selectedItr.aturan.ketentuanPemanfaatan.diperbolehkanBersyarat.map((item, idx) => (
+                                    <li key={idx} className="leading-snug">
+                                      <strong>{item}</strong>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {selectedItr.aturan?.ketentuanPemanfaatan?.dilarang && selectedItr.aturan.ketentuanPemanfaatan.dilarang.length > 0 && (
+                              <div className="p-3 rounded-xl bg-rose-50/70 border border-rose-200 text-rose-950">
+                                <strong className="text-rose-900 text-xs flex items-center gap-1.5 mb-1.5">
+                                  <span className="w-2 h-2 rounded-full bg-rose-600"></span>
+                                  Dilarang:
+                                </strong>
+                                <ul className="list-disc list-inside space-y-1 text-[11px] text-rose-950 pl-1 font-medium">
+                                  {selectedItr.aturan.ketentuanPemanfaatan.dilarang.map((item, idx) => (
+                                    <li key={idx} className="leading-snug">
+                                      <strong>{item}</strong>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {selectedItr.aturan?.ketentuanPemanfaatan?.jarakAman && (
+                              <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-[11.5px] leading-relaxed">
+                                <strong>Jarak Aman:</strong> {selectedItr.aturan.ketentuanPemanfaatan.jarakAman}
+                              </div>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+              {/* PARAMETER INTENSITAS BANGUNAN */}
+              {!selectedItr.isOutsideBoneBolango && (
+                <div className="border border-slate-200 rounded-2xl p-4 bg-white shadow-2xs space-y-2">
+                  <span className="font-bold text-[11px] uppercase tracking-wide text-slate-500 block">
+                    Parameter Intensitas Bangunan
+                  </span>
+                  <div className="grid grid-cols-4 gap-2 text-center font-mono py-1">
+                    <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-[9px] text-slate-500 font-sans">KDB Maks</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.kdbMax}%</div>
+                    </div>
+                    <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-[9px] text-slate-500 font-sans">KLB Maks</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.klbMax}</div>
+                    </div>
+                    <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-[9px] text-slate-500 font-sans">KDH Min</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.kdhMin}%</div>
+                    </div>
+                    <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
+                      <div className="text-[9px] text-slate-500 font-sans">GSB Min</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.gsbMin}m</div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TOMBOL AKSI CEPAT */}
+              <div className="pt-2 flex items-center gap-2">
+                <button
+                  onClick={() => {
+                    soundEffects.playClick();
+                    onOpenKkprCalc(selectedItr.aturan?.kodeZona || selectedItr.zoneCode);
+                  }}
+                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                >
+                  <span>Simulasi Intensitas Bangunan</span>
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+                <button
+                  onClick={() => {
+                    soundEffects.playClick();
+                    setIsPrintModalOpen(true);
+                  }}
+                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer border border-slate-200"
+                >
+                  <Printer className="w-4 h-4 text-blue-600" />
+                  <span>Cetak ITR</span>
+                </button>
+              </div>
+
+                </div>
+              );
+            })()}
+          </aside>
+        )}
+
+        {/* -----------------------------------------------------------------------
+            G. RIGHT DRAWER PANEL (MATCHING REFERENCE IMAGE 2)
+           ----------------------------------------------------------------------- */}
+        {activeDrawer && (
+          <aside className="absolute top-0 right-0 bottom-0 w-full sm:w-[380px] md:w-[420px] bg-white border-l border-slate-200 shadow-2xl z-30 flex flex-col font-sans animate-in slide-in-from-right duration-200">
+            {/* Drawer Header (Exact Match Image 2: "Layer" + Close Button) */}
+            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-white">
+              <h2 className="font-extrabold text-base text-slate-900 capitalize">
+                {activeDrawer === 'layer'
+                  ? 'Layer'
+                  : activeDrawer === 'legenda'
+                  ? 'Legenda Resmi RTRW'
+                  : activeDrawer === 'tematik'
+                  ? 'Peta Tematik'
+                  : 'Pilihan Basemap'}
+              </h2>
+              <button
+                onClick={() => {
+                  soundEffects.playClick();
+                  setActiveDrawer(null);
+                }}
+                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
+                title="Tutup Panel"
+                aria-label="Tutup Panel"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Drawer Scrollable Body */}
+            <div className="flex-1 overflow-y-auto p-4 space-y-4">
+              {/* =================================================================
+                  TAB 1: LAYER (MATCHING REFERENCE IMAGE 2)
+                 ================================================================= */}
+              {activeDrawer === 'layer' && (
+                <div className="space-y-4 text-xs font-sans">
+                  {/* Card 1: Administrasi (Batas Administrasi Desa) */}
+                  <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-900 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={showAdministrasi}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setShowAdministrasi(checked);
+                            if (checked && !showBatasDesa) {
+                              setShowBatasDesa(true);
+                            }
+                            soundEffects.playClick();
+                          }}
+                          className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500 cursor-pointer"
+                        />
+                        <span>Administrasi</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          value={adminOpacity}
+                          onChange={(e) => setAdminOpacity(Number(e.target.value))}
+                          className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-blue-600"
+                          title="Transparansi Layer"
+                        />
+                        <span className="text-[10px] text-slate-500 font-mono">1 layer</span>
+                      </div>
+                    </div>
+
+                    {/* Sub-layers checklist */}
+                    <div className="pl-6 space-y-2.5 pt-1 border-t border-slate-200/80">
+                      <div className="flex items-center justify-between text-slate-700">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={showAdministrasi && showBatasDesa}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setShowBatasDesa(checked);
+                              if (checked && !showAdministrasi) setShowAdministrasi(true);
+                              soundEffects.playClick();
+                            }}
+                            className="w-3.5 h-3.5 rounded text-blue-600"
+                          />
+                          <span>Batas administrasi desa (Putus-putus)</span>
+                        </label>
+                        <span className="w-5 border-t-2 border-dashed border-yellow-400 shrink-0" aria-hidden="true" />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 2: POLA RUANG (3 Sub-Layer) */}
+                  <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-900 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={showPolaRuang}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setShowPolaRuang(checked);
+                            if (checked && !showPolaRtrw && !showPolaRdtrPwjKta && !showPolaRdtrYia) {
+                              setShowPolaRtrw(true);
+                              if (isRdtrPwjKtaLoaded) setShowPolaRdtrPwjKta(true);
+                              if (isRdtrYiaLoaded) setShowPolaRdtrYia(true);
+                            }
+                            soundEffects.playClick();
+                          }}
+                          className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer"
+                        />
+                        <span>Pola Ruang</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          value={polaRuangOpacity}
+                          onChange={(e) => setPolaRuangOpacity(Number(e.target.value))}
+                          className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-emerald-600"
+                          title="Transparansi Layer Pola Ruang"
+                        />
+                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                          isPolaRuangLoaded || isRdtrPwjKtaLoaded || isRdtrYiaLoaded
+                            ? showPolaRuang
+                              ? 'bg-emerald-100 text-emerald-700'
+                              : 'bg-slate-200 text-slate-700'
+                            : 'bg-amber-100 text-amber-700'
+                        }`}>
+                          {isPolaRuangLoaded || isRdtrPwjKtaLoaded || isRdtrYiaLoaded
+                            ? showPolaRuang
+                              ? '3 Sub-Layer'
+                              : 'Siap'
+                            : 'Memuat GeoJSON'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* 3 Sub-Layer Pola Ruang */}
+                    <div className="pl-3 space-y-2 pt-2 border-t border-slate-200/80 text-[11px] text-slate-700">
+                      {/* Sub-layer 1: RTRW Kab. Purworejo */}
+                      <div className="rounded-xl bg-white border border-slate-200/90 p-2 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={showPolaRuang && showPolaRtrw}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setShowPolaRtrw(checked);
+                                if (checked && !showPolaRuang) setShowPolaRuang(true);
+                                soundEffects.playClick();
+                              }}
+                              className="w-3.5 h-3.5 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-semibold text-slate-800 leading-snug">
+                              1. Rencana Tata Ruang Wilayah Kab. Purworejo
+                            </span>
+                          </label>
+                          <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                            isPolaRuangLoaded
+                              ? showPolaRuang && showPolaRtrw
+                                ? 'bg-emerald-100 text-emerald-700'
+                                : 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {isPolaRuangLoaded ? `${polaRuangTotalFeatures} zona` : 'Memuat'}
+                          </span>
+                        </div>
+                        <div className="pl-5 flex items-center justify-between gap-2">
+                          <span className="text-[9.5px] text-slate-500 font-mono truncate">{polaRuangFileName}</span>
+                          <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9.5px] font-bold cursor-pointer transition-colors shrink-0">
+                            <UploadCloud className="w-2.5 h-2.5" />
+                            <span>{isPolaRuangLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
+                            <input
+                              type="file"
+                              accept=".json,.geojson"
+                              onChange={(e) => handleUploadPolaSubLayerFile('rtrw', e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Sub-layer 2: RDTR Perkotaan Purworejo-Kutoarjo */}
+                      <div className="rounded-xl bg-white border border-slate-200/90 p-2 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={showPolaRuang && showPolaRdtrPwjKta}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setShowPolaRdtrPwjKta(checked);
+                                if (checked && !showPolaRuang) setShowPolaRuang(true);
+                                soundEffects.playClick();
+                              }}
+                              className="w-3.5 h-3.5 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-semibold text-slate-800 leading-snug">
+                              2. RDTR Perkotaan Purworejo-Kutoarjo
+                            </span>
+                          </label>
+                          <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                            isRdtrPwjKtaLoaded
+                              ? showPolaRuang && showPolaRdtrPwjKta
+                                ? 'bg-teal-100 text-teal-800'
+                                : 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {isRdtrPwjKtaLoaded ? `${rdtrPwjKtaTotalFeatures} zona` : 'Memuat'}
+                          </span>
+                        </div>
+                        <div className="pl-5 flex items-center justify-between gap-2">
+                          <span className="text-[9.5px] text-slate-500 font-mono truncate">{rdtrPwjKtaFileName}</span>
+                          <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[9.5px] font-bold cursor-pointer transition-colors shrink-0">
+                            <UploadCloud className="w-2.5 h-2.5" />
+                            <span>{isRdtrPwjKtaLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
+                            <input
+                              type="file"
+                              accept=".json,.geojson"
+                              onChange={(e) => handleUploadPolaSubLayerFile('rdtr_pwj_kta', e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+
+                      {/* Sub-layer 3: RDTR Perbatasan Sekitar YIA */}
+                      <div className="rounded-xl bg-white border border-slate-200/90 p-2 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={showPolaRuang && showPolaRdtrYia}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setShowPolaRdtrYia(checked);
+                                if (checked && !showPolaRuang) setShowPolaRuang(true);
+                                soundEffects.playClick();
+                              }}
+                              className="w-3.5 h-3.5 mt-0.5 rounded text-emerald-600 focus:ring-emerald-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-semibold text-slate-800 leading-snug">
+                              3. RDTR Perbatasan Sekitar YIA
+                            </span>
+                          </label>
+                          <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                            isRdtrYiaLoaded
+                              ? showPolaRuang && showPolaRdtrYia
+                                ? 'bg-cyan-100 text-cyan-800'
+                                : 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {isRdtrYiaLoaded ? `${rdtrYiaTotalFeatures} zona` : 'Memuat'}
+                          </span>
+                        </div>
+                        <div className="pl-5 flex items-center justify-between gap-2">
+                          <span className="text-[9.5px] text-slate-500 font-mono truncate">
+                            {rdtrYiaFileName || 'RDTR_Border.json'}
+                          </span>
+                          <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-600 hover:bg-cyan-700 text-white text-[9.5px] font-bold cursor-pointer transition-colors shrink-0">
+                            <UploadCloud className="w-2.5 h-2.5" />
+                            <span>{isRdtrYiaLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
+                            <input
+                              type="file"
+                              accept=".json,.geojson"
+                              onChange={(e) => handleUploadPolaSubLayerFile('rdtr_yia', e)}
+                              className="hidden"
+                            />
+                          </label>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 3: STRUKTUR RUANG (Di Bawah Pola Ruang) */}
+                  <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-900 text-sm">
+                        <input
+                          type="checkbox"
+                          checked={showStrukturRuang}
+                          onChange={(e) => {
+                            setShowStrukturRuang(e.target.checked);
+                            soundEffects.playClick();
+                          }}
+                          className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
+                        />
+                        <span>Struktur Ruang</span>
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          value={strukturRuangOpacity}
+                          onChange={(e) => setStrukturRuangOpacity(Number(e.target.value))}
+                          className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                          title="Transparansi Layer Struktur Ruang"
+                        />
+                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
+                          isStrukturRuangLoaded
+                            ? showStrukturRuang
+                              ? 'bg-indigo-100 text-indigo-700'
+                              : 'bg-slate-200 text-slate-700'
+                            : 'bg-amber-100 text-amber-700'
+                        }`}>
+                          {isStrukturRuangLoaded ? (showStrukturRuang ? 'Aktif' : 'Siap') : 'Memuat GeoJSON'}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* Sub-layers Struktur Ruang */}
+                    <div className="pl-6 space-y-2 pt-1 border-t border-slate-200/80 text-[11px] text-slate-700">
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-3 h-1 bg-[#dc2626] rounded-xs"></span>
+                          <span>Jaringan Jalan Arteri &amp; Kolektor</span>
+                        </div>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-3 h-0.5 bg-[#eab308]"></span>
+                          <span>Jalan Lokal, Lingkungan &amp; Khusus</span>
+                        </div>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <div className="flex items-center gap-2">
+                          <span className="w-3 h-0.5 border-t-2 border-dashed border-[#0f172a]"></span>
+                          <span>Jalan Strategis &amp; Jalur Kereta Api Antarkota</span>
+                        </div>
+                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
+                      </div>
+
+                      {/* File Upload Trigger for Struktur Ruang */}
+                      <div className="pt-1.5 flex items-center justify-between">
+                        <span className="text-[10px] text-slate-500 font-mono truncate max-w-[190px]">
+                          {isStrukturRuangLoaded
+                            ? `${strukturRuangFileName}${strukturRuangTotalFeatures ? ` (${strukturRuangTotalFeatures} segmen)` : ''}`
+                            : 'struktur_ruang.json'}
+                        </span>
+                        <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer transition-colors shadow-2xs">
+                          <UploadCloud className="w-3 h-3" />
+                          <span>{isStrukturRuangLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
+                          <input
+                            type="file"
+                            accept=".json,.geojson"
+                            onChange={handleUploadStrukturRuangFile}
+                            className="hidden"
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Card 3: PERIZINAN (Image 2) */}
+                  <div className="pt-2">
+                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2 px-1">
+                      PERIZINAN & LAYANAN SPASIAL
+                    </span>
+                    <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
+                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
+                        <input
+                          type="checkbox"
+                          checked={showIzinOnline}
+                          onChange={(e) => setShowIzinOnline(e.target.checked)}
+                          className="w-4 h-4 rounded text-emerald-600"
+                        />
+                        <span>Pengecekan ITR & KKPR Mandiri</span>
+                      </label>
+                      <span className="text-[10px] text-slate-500 font-mono">Real-time</span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 2: LEGENDA (ADMINISTRASI, POLA RUANG, STRUKTUR RUANG)
+                 ================================================================= */}
+              {activeDrawer === 'legenda' && (
+                <div className="space-y-4 text-xs font-sans text-slate-900">
+                  {/* Subtab Segmented Switcher in Legenda */}
+                  <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
+                    <button
+                      onClick={() => {
+                        soundEffects.playClick();
+                        setActiveLegendSubtab('administrasi');
+                      }}
+                      className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                        activeLegendSubtab === 'administrasi'
+                          ? 'bg-white text-blue-600 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Landmark className="w-3.5 h-3.5" />
+                      <span>Administrasi</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        soundEffects.playClick();
+                        setActiveLegendSubtab('pola_ruang');
+                      }}
+                      className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                        activeLegendSubtab === 'pola_ruang'
+                          ? 'bg-white text-emerald-600 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Trees className="w-3.5 h-3.5" />
+                      <span>Pola Ruang</span>
+                    </button>
+
+                    <button
+                      onClick={() => {
+                        soundEffects.playClick();
+                        setActiveLegendSubtab('struktur_ruang');
+                      }}
+                      className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1 ${
+                        activeLegendSubtab === 'struktur_ruang'
+                          ? 'bg-white text-indigo-600 shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      <Network className="w-3.5 h-3.5" />
+                      <span>Struktur</span>
+                    </button>
+                  </div>
+
+                  {/* -------------------------------------------------------------
+                      1. LEGENDA ADMINISTRASI (STANDAR KARTOGRAFI RESMI HAL. 106)
+                     ------------------------------------------------------------- */}
+                  {activeLegendSubtab === 'administrasi' && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      <div className="bg-blue-50/70 p-3 rounded-xl border border-blue-200 text-blue-900 text-[11px] leading-relaxed">
+                        Legenda Administrasi mengikuti Dokumen <strong>Perda No. 10 Tahun 2021</strong> tentang RTRW Kabupaten Purworejo 2021–2041.
+                      </div>
+
+                      {/* A. Batas Administrasi */}
+                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2">
+                          A. Batas Administrasi
+                        </h4>
+                        <ul className="space-y-2 text-[11px] text-slate-800">
+                          <li className="flex items-center gap-2.5">
+                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
+                              <line x1="0" y1="5" x2="36" y2="5" stroke="#eab308" strokeWidth="1.8" strokeDasharray="5, 5" />
+                            </svg>
+                            <span>Batas administrasi desa (Putus-putus)</span>
+                          </li>
+                        </ul>
+                      </div>
+
+                      {/* B. Ibu Kota Pemerintahan */}
+                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2">
+                          B. Ibu Kota Pemerintahan
+                        </h4>
+                        <ul className="space-y-2 text-[11px] text-slate-800">
+                          <li className="flex items-center gap-2.5">
+                            <svg className="w-5 h-5 shrink-0" viewBox="0 0 20 20">
+                              <circle cx="10" cy="10" r="8" fill="none" stroke="#000000" strokeWidth="1.6" />
+                              <circle cx="10" cy="10" r="5" fill="none" stroke="#000000" strokeWidth="1.2" />
+                              <circle cx="10" cy="10" r="2.2" fill="#000000" />
+                            </svg>
+                            <span>Ibu Kota Kabupaten (Purworejo - Lingkaran ganda)</span>
+                          </li>
+                          <li className="flex items-center gap-2.5">
+                            <svg className="w-5 h-5 shrink-0" viewBox="0 0 20 20">
+                              <circle cx="10" cy="10" r="6.5" fill="none" stroke="#000000" strokeWidth="1.5" />
+                              <circle cx="10" cy="10" r="2.2" fill="#000000" />
+                            </svg>
+                            <span>Ibu Kota Kecamatan (Lingkaran tunggal)</span>
+                          </li>
+                        </ul>
+                      </div>
+
+                      {/* C. Jalan & D. Perairan */}
+                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2">
+                          C. Jalan & D. Perairan
+                        </h4>
+                        <ul className="space-y-2 text-[11px] text-slate-800">
+                          <li className="flex items-center gap-2.5">
+                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
+                              <line x1="0" y1="5" x2="36" y2="5" stroke="#F59E0B" strokeWidth="3.2" />
+                            </svg>
+                            <span>Jalan Arteri Primer (Lintas Selatan)</span>
+                          </li>
+                          <li className="flex items-center gap-2.5">
+                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
+                              <line x1="0" y1="5" x2="36" y2="5" stroke="#EAB308" strokeWidth="1.8" />
+                            </svg>
+                            <span>Jalan Kolektor Primer</span>
+                          </li>
+                          <li className="flex items-center gap-2.5">
+                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
+                              <path d="M0,5 Q9,0 18,5 T36,5" fill="none" stroke="#3B82F6" strokeWidth="1.8" />
+                            </svg>
+                            <span>Sungai DAS Bogowonto, Jali & Wawar</span>
+                          </li>
+                          <li className="flex items-center gap-2.5">
+                            <div className="w-6 h-3.5 bg-[#93C5FD] border border-blue-400 shrink-0"></div>
+                            <span>Badan Air / Bendungan Bener</span>
+                          </li>
+                        </ul>
+                      </div>
+
+                      {/* E. Daftar 16 Kecamatan */}
+                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
+                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2 flex items-center justify-between">
+                          <span>E. Daftar 16 Kecamatan (Warna)</span>
+                          <span className="text-[10px] text-slate-500 font-mono">Klik untuk fokus</span>
+                        </h4>
+                        <div className="space-y-1.5 text-[11px] text-slate-800 max-h-64 overflow-y-auto pr-1">
+                          {RTRW_HAL_106_KECAMATAN_COLORS.map((item, idx) => (
+                            <div
+                              key={item.codeName}
+                              onClick={() => handleFocusKecamatan(item.codeName)}
+                              className={`flex items-center justify-between p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer group ${
+                                selectedKecamatanName === item.codeName ? 'bg-blue-50 font-bold border border-blue-200' : ''
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <span className="text-[10px] font-mono text-slate-400 w-4">{idx + 1}.</span>
+                                <div
+                                  className="w-4 h-4 rounded-xs shrink-0 border border-black/40 shadow-xs"
+                                  style={{ backgroundColor: item.colorHex }}
+                                />
+                                <span className="group-hover:text-blue-600 transition-colors">
+                                  {item.name}
+                                </span>
+                              </div>
+                              <span className="text-[9px] text-slate-400 font-mono">{item.colorHex}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Elemen Pelengkap */}
+                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
+                        <div className="flex flex-col items-center">
+                          <svg className="w-9 h-9" viewBox="0 0 40 40">
+                            <polygon points="20,2 24,18 20,15 16,18" fill="#000000" />
+                            <polygon points="20,38 24,22 20,25 16,22" fill="#94a3b8" />
+                            <polygon points="38,20 22,24 25,20 22,16" fill="#cbd5e1" />
+                            <polygon points="2,20 18,24 15,20 18,16" fill="#cbd5e1" />
+                            <circle cx="20" cy="20" r="2" fill="#000000" />
+                            <text x="20" y="3" fontSize="8" fontWeight="bold" textAnchor="middle" fill="#000000" dy="-4">U</text>
+                          </svg>
+                          <span className="text-[8px] font-bold text-slate-700">UTARA</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="text-[10px] font-black text-slate-900 block">Skala 1 : 50.000</span>
+                          <div className="mt-1 flex items-center justify-end">
+                            <div className="w-5 h-2 bg-black"></div>
+                            <div className="w-5 h-2 bg-white border border-black"></div>
+                            <div className="w-5 h-2 bg-black"></div>
+                            <div className="w-5 h-2 bg-white border border-black"></div>
+                          </div>
+                          <div className="flex justify-between text-[8px] text-slate-500 font-mono mt-0.5">
+                            <span>0</span>
+                            <span>2.5</span>
+                            <span>5 km</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="text-[9px] text-slate-500 pt-1 leading-tight">
+                        <strong>Sumber:</strong> Peta Rupa Bumi Indonesia (RBI), Badan Informasi Geospasial (BIG), Dokumen RTRW Kab. Purworejo 2021–2041 (Perda No. 10 Tahun 2021).
+                      </div>
+                    </div>
+                  )}
+
+                  {/* -------------------------------------------------------------
+                      2. LEGENDA POLA RUANG (SESUAI STANDAR RTRW KAB. PURWOREJO)
+                     ------------------------------------------------------------- */}
+                  {activeLegendSubtab === 'pola_ruang' && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      {/* Status / Compliance Banner */}
+                      <div className="bg-emerald-50/90 p-3.5 rounded-2xl border border-emerald-300 shadow-2xs">
+                        <div className="flex items-start gap-2.5">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                          <div className="text-[11px] leading-relaxed text-emerald-950">
+                            <strong>Standar Visual Peta Pola Ruang RTRW 2021–2041</strong>
+                            <p className="text-emerald-800 text-[10px] mt-0.5">
+                              Sesuai Perda Kab. Purworejo No. 10/2021: 18 klasifikasi resmi dengan simbologi warna baku serta pola kartografi Kabupaten Purworejo.
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Search & Filter Bar */}
+                        <div className="mt-3 relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                          <input
+                            type="text"
+                            placeholder="Cari kode (HL, P-1, PK) atau nama kawasan..."
+                            value={polaRuangSearch}
+                            onChange={(e) => setPolaRuangSearch(e.target.value)}
+                            className="w-full bg-white pl-8 pr-7 py-1.5 text-[11px] rounded-xl border border-emerald-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
+                          />
+                          {polaRuangSearch && (
+                            <button
+                              onClick={() => setPolaRuangSearch('')}
+                              className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+
+                        {selectedPolaCodeFilter && (
+                          <div className="mt-2 flex items-center justify-between bg-emerald-100/80 px-2 py-1 rounded-lg text-[10px] text-emerald-900 font-semibold">
+                            <span>Filter Aktif: Kode [{selectedPolaCodeFilter}]</span>
+                            <button
+                              onClick={() => setSelectedPolaCodeFilter(null)}
+                              className="text-emerald-700 hover:text-emerald-950 underline font-bold"
+                            >
+                              Reset Filter
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* BAGIAN A: LEGENDA KAWASAN LINDUNG */}
+                      <div className="border border-emerald-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2.5">
+                        <div className="flex items-center justify-between border-b border-emerald-100 pb-2">
+                          <div>
+                            <h4 className="font-bold text-[11px] uppercase tracking-wide text-emerald-950 flex items-center gap-1.5">
+                              <span>A. Legenda Kawasan Lindung</span>
+                            </h4>
+                            <span className="text-[10px] text-emerald-700">Warna / Simbol Konservasi & Perlindungan Lingkungan</span>
+                          </div>
+                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full">
+                            {POLA_RUANG_LINDUNG_STANDAR.length} Simbol
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {POLA_RUANG_LINDUNG_STANDAR
+                            .filter((item) => {
+                              if (!polaRuangSearch) return true;
+                              const q = polaRuangSearch.toLowerCase();
+                              return (
+                                item.code.toLowerCase().includes(q) ||
+                                item.name.toLowerCase().includes(q) ||
+                                item.colorLabel.toLowerCase().includes(q)
+                              );
+                            })
+                            .map((item) => {
+                              const isSelected = selectedPolaCodeFilter === item.code;
+                              return (
+                                <div
+                                  key={item.code}
+                                  onClick={() => {
+                                    soundEffects.playClick();
+                                    if (!showPolaRuang) enablePolaRuangLayer();
+                                    setSelectedPolaCodeFilter(isSelected ? null : item.code);
+                                  }}
+                                  className={`p-2 rounded-xl border transition-all cursor-pointer group flex items-start gap-2.5 ${
+                                    isSelected
+                                      ? 'bg-emerald-50 border-emerald-500 shadow-xs'
+                                      : 'border-slate-100 hover:border-emerald-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {/* Symbol Swatch */}
+                                  <div className="shrink-0 mt-0.5">
+                                    {item.icon ? (
+                                      <div
+                                        className="w-5 h-5 rounded-md flex items-center justify-center text-xs shadow-2xs border border-amber-700"
+                                        style={{ backgroundColor: item.color }}
+                                      >
+                                        {item.icon}
+                                      </div>
+                                    ) : item.patternLabel ? (
+                                      <div
+                                        className="w-5 h-5 rounded-md border-2 relative overflow-hidden shadow-2xs"
+                                        style={{
+                                          backgroundColor: item.color,
+                                          borderColor: item.borderColor
+                                        }}
+                                      >
+                                        <div
+                                          className="absolute inset-0 opacity-40"
+                                          style={{
+                                            backgroundImage:
+                                              'repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(0,0,0,0.5) 2px, rgba(0,0,0,0.5) 4px)'
+                                          }}
+                                        />
+                                      </div>
+                                    ) : (
+                                      <div
+                                        className="w-5 h-5 rounded-md shadow-2xs border"
+                                        style={{
+                                          backgroundColor: item.color,
+                                          borderColor:
+                                            item.borderColor === 'transparent'
+                                              ? 'rgba(15, 23, 42, 0.18)'
+                                              : item.borderColor
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+
+                                  {/* Details */}
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-mono font-black text-[11px] text-slate-900 group-hover:text-emerald-700 transition-colors">
+                                          {item.code} ({item.name})
+                                        </span>
+                                      </div>
+                                      <span className="text-[9px] font-mono text-slate-400 shrink-0">
+                                        {item.color}
+                                      </span>
+                                    </div>
+                                    <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
+                                      Warna: <span className="font-semibold text-slate-800">{item.colorLabel}</span>
+                                      {item.patternLabel && ` • ${item.patternLabel}`}
+                                    </div>
+                                    <div className="text-[9px] text-slate-400 mt-0.5 leading-tight flex items-center justify-between">
+                                      <span>{item.description}</span>
+                                      {(polaRuangCounts[item.code] || item.featureCount) ? (
+                                        <span className="font-mono text-emerald-800 bg-emerald-100/80 px-1.5 py-0.2 rounded ml-1 shrink-0">
+                                          {polaRuangCounts[item.code] || item.featureCount} zona
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+
+                      {/* BAGIAN B: LEGENDA KAWASAN BUDIDAYA */}
+                      <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2.5">
+                        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
+                          <div>
+                            <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 flex items-center gap-1.5">
+                              <span>B. Legenda Kawasan Budidaya</span>
+                            </h4>
+                            <span className="text-[10px] text-slate-500">Warna / Simbol Pemanfaatan, Produksi & Permukiman</span>
+                          </div>
+                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full">
+                            {POLA_RUANG_BUDIDAYA_STANDAR.length} Simbol
+                          </span>
+                        </div>
+
+                        <div className="space-y-2">
+                          {POLA_RUANG_BUDIDAYA_STANDAR
+                            .filter((item) => {
+                              if (!polaRuangSearch) return true;
+                              const q = polaRuangSearch.toLowerCase();
+                              return (
+                                item.code.toLowerCase().includes(q) ||
+                                item.name.toLowerCase().includes(q) ||
+                                item.colorLabel.toLowerCase().includes(q) ||
+                                Boolean(
+                                  item.subcategories?.some(
+                                    (s) =>
+                                      s.code.toLowerCase().includes(q) ||
+                                      s.name.toLowerCase().includes(q)
+                                  )
+                                )
+                              );
+                            })
+                            .map((item) => {
+                              const isSelected =
+                                selectedPolaCodeFilter === item.code ||
+                                Boolean(item.subcategories?.some((s) => s.code === selectedPolaCodeFilter));
+                              return (
+                                <div
+                                  key={item.code}
+                                  onClick={() => {
+                                    soundEffects.playClick();
+                                    if (!showPolaRuang) enablePolaRuangLayer();
+                                    setSelectedPolaCodeFilter(isSelected ? null : item.code);
+                                  }}
+                                  className={`p-2 rounded-xl border transition-all cursor-pointer group flex items-start gap-2.5 ${
+                                    isSelected
+                                      ? 'bg-amber-50 border-amber-500 shadow-xs'
+                                      : 'border-slate-100 hover:border-amber-200 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {/* Symbol Swatch */}
+                                  <div className="shrink-0 mt-0.5">
+                                    {item.icon ? (
+                                      <div
+                                        className="w-5 h-5 rounded-md flex items-center justify-center text-xs shadow-2xs border border-amber-600 bg-amber-400 text-slate-950 font-bold"
+                                      >
+                                        {item.icon}
+                                      </div>
+                                    ) : item.patternLabel ? (
+                                      <div
+                                        className="w-5 h-5 rounded-md border-2 relative overflow-hidden shadow-2xs"
+                                        style={{
+                                          backgroundColor: item.color,
+                                          borderColor: item.borderColor
+                                        }}
+                                      >
+                                        <div
+                                          className="absolute inset-0 opacity-30"
+                                          style={{
+                                            backgroundImage:
+                                              'repeating-linear-gradient(-45deg, transparent, transparent 2px, rgba(0,0,0,0.6) 2px, rgba(0,0,0,0.6) 4px)'
+                                          }}
+                                        />
+                                      </div>
+                                    ) : (
+                                      <div
+                                        className="w-5 h-5 rounded-md shadow-2xs border"
+                                        style={{
+                                          backgroundColor: item.color,
+                                          borderColor:
+                                            item.borderColor === 'transparent'
+                                              ? 'rgba(15, 23, 42, 0.18)'
+                                              : item.borderColor
+                                        }}
+                                      />
+                                    )}
+                                  </div>
+
+                                  {/* Details */}
+                                  <div className="flex-1 min-w-0">
+                                    <div className="flex items-center justify-between gap-1">
+                                      <div className="flex items-center gap-1.5 flex-wrap">
+                                        <span className="font-mono font-black text-[11px] text-slate-900 group-hover:text-amber-700 transition-colors">
+                                          {item.code} ({item.name})
+                                        </span>
+                                      </div>
+                                      <span className="text-[9px] font-mono text-slate-400 shrink-0">
+                                        {item.color}
+                                      </span>
+                                    </div>
+
+                                    {/* Sub-categories (e.g. HPT & HP under KHP) */}
+                                    {item.subcategories && (
+                                      <div className="mt-1 flex items-center gap-2 pl-1 border-l-2 border-emerald-300 py-0.5 flex-wrap">
+                                        {item.subcategories.map((sub) => {
+                                          const isSubSelected = selectedPolaCodeFilter === sub.code;
+                                          return (
+                                            <button
+                                              key={sub.code}
+                                              type="button"
+                                              onClick={(ev) => {
+                                                ev.stopPropagation();
+                                                soundEffects.playClick();
+                                                if (!showPolaRuang) enablePolaRuangLayer();
+                                                setSelectedPolaCodeFilter(isSubSelected ? null : sub.code);
+                                              }}
+                                              className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border transition-colors cursor-pointer ${
+                                                isSubSelected
+                                                  ? 'bg-emerald-100 border-emerald-500 text-emerald-950'
+                                                  : 'border-transparent hover:bg-slate-100'
+                                              }`}
+                                            >
+                                              <span
+                                                className="w-3 h-3 rounded-xs border border-black/20 inline-block"
+                                                style={{ backgroundColor: sub.color }}
+                                              />
+                                              <span className="font-mono font-bold text-slate-800">{sub.code}</span>
+                                              {(polaRuangCounts[sub.code] || sub.featureCount) ? (
+                                                <span className="text-slate-500 font-mono text-[9px]">({polaRuangCounts[sub.code] || sub.featureCount} zona)</span>
+                                              ) : null}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+
+                                    <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
+                                      Warna: <span className="font-semibold text-slate-800">{item.colorLabel}</span>
+                                      {item.patternLabel && ` • ${item.patternLabel}`}
+                                    </div>
+                                    <div className="text-[9px] text-slate-400 mt-0.5 leading-tight flex items-center justify-between">
+                                      <span>{item.description}</span>
+                                      {(polaRuangCounts[item.code] || item.featureCount) ? (
+                                        <span className="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.2 rounded ml-1 shrink-0">
+                                          {polaRuangCounts[item.code] || item.featureCount} zona
+                                        </span>
+                                      ) : null}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                        </div>
+                      </div>
+
+                      {/* Quick Map Controls for Pola Ruang */}
+                      <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-800">
+                            Layer Pola Ruang pada Peta
+                          </span>
+                          <button
+                            onClick={() => {
+                              soundEffects.playClick();
+                              if (showPolaRuang) {
+                                setShowPolaRuang(false);
+                              } else {
+                                enablePolaRuangLayer();
+                              }
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs ${
+                              showPolaRuang
+                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                            }`}
+                          >
+                            {showPolaRuang ? 'Layer Aktif ✓' : 'Tampilkan Layer'}
+                          </button>
+                        </div>
+
+                        {showPolaRuang && (
+                          <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-3">
+                            <span className="text-[10px] text-slate-600 font-medium">Transparansi Poligon:</span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="range"
+                                min="0.1"
+                                max="1"
+                                step="0.05"
+                                value={polaRuangOpacity}
+                                onChange={(e) => setPolaRuangOpacity(Number(e.target.value))}
+                                className="w-24 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-emerald-600"
+                              />
+                              <span className="text-[10px] font-mono text-slate-600 w-8 text-right">
+                                {Math.round(polaRuangOpacity * 100)}%
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* -------------------------------------------------------------
+                      3. LEGENDA STRUKTUR RUANG (SESUAI DOKUMEN RTRW & STANDAR KARTOGRAFI)
+                     ------------------------------------------------------------- */}
+                  {activeLegendSubtab === 'struktur_ruang' && (
+                    <div className="space-y-4 animate-in fade-in duration-150">
+                      {/* Header / Compliance Card */}
+                      <div className="bg-indigo-50/90 p-3.5 rounded-2xl border border-indigo-200 shadow-2xs">
+                        <div className="flex items-start gap-2.5">
+                          <Network className="w-4 h-4 text-indigo-700 shrink-0 mt-0.5" />
+                          <div className="text-[11px] leading-relaxed text-indigo-950">
+                            <strong>Standar Visual Peta Struktur Ruang RTRW 2021–2041</strong>
+                            <p className="text-indigo-800 text-[10px] mt-0.5">
+                              Memuat sistem perkotaan hierarki pusat pelayanan (simbol segitiga), jaringan transportasi darat/laut, energi, telekomunikasi, sumber daya air, dan prasarana lingkungan.
+                            </p>
+                          </div>
+                        </div>
+
+                        {/* Search Bar */}
+                        <div className="mt-3 relative">
+                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
+                          <input
+                            type="text"
+                            placeholder="Cari pusat pelayanan, jalan, energi, SDA..."
+                            value={strukturRuangSearch}
+                            onChange={(e) => setStrukturRuangSearch(e.target.value)}
+                            className="w-full bg-white pl-8 pr-7 py-1.5 text-[11px] rounded-xl border border-indigo-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
+                          />
+                          {strukturRuangSearch && (
+                            <button
+                              onClick={() => setStrukturRuangSearch('')}
+                              className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
+                            >
+                              <X className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* 1. SISTEM PERKOTAAN (PUSAT PELAYANAN) - SIMBOL SEGITIGA BERWARNA-WARNI */}
+                      <div className="border border-indigo-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2.5">
+                        <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
+                          <div>
+                            <h4 className="font-bold text-[11px] uppercase tracking-wide text-indigo-950">
+                              1. Sistem Perkotaan (Pusat Pelayanan)
+                            </h4>
+                            <span className="text-[10px] text-indigo-700">Ditandai dengan simbol segitiga berwarna-warni pada peta</span>
+                          </div>
+                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded-full">
+                            3 Simbol Segitiga
+                          </span>
+                        </div>
+
+                        <ul className="space-y-2 text-[11px] text-slate-800">
+                          {/* PKL */}
+                          <li className="p-2 rounded-xl border border-red-100 bg-red-50/40 hover:bg-red-50 transition-colors flex items-start gap-2.5">
+                            <div className="shrink-0 mt-0.5 flex flex-col items-center">
+                              <svg width="22" height="22" viewBox="0 0 24 24" className="drop-shadow-xs">
+                                <polygon points="12,2 23,21 1,21" fill="#EF4444" stroke="#ffffff" strokeWidth="2" />
+                              </svg>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between">
+                                <strong className="text-red-900 block font-bold">
+                                  PKL (Pusat Kegiatan Lokal)
+                                </strong>
+                                <span className="text-[9px] font-mono text-red-600 font-bold bg-white px-1.5 py-0.5 rounded border border-red-200">
+                                  Segitiga Merah
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-slate-600 block mt-0.5">
+                                Meliputi <strong>Perkotaan Purworejo dan Perkotaan Kutoarjo</strong> sebagai pusat pemerintahan, perdagangan jasa, dan layanan kabupaten.
+                              </span>
+                            </div>
+                          </li>
+
+                          {/* PPK */}
+                          <li className="p-2 rounded-xl border border-blue-100 bg-blue-50/40 hover:bg-blue-50 transition-colors flex items-start gap-2.5">
+                            <div className="shrink-0 mt-0.5 flex flex-col items-center">
+                              <svg width="20" height="20" viewBox="0 0 24 24" className="drop-shadow-xs">
+                                <polygon points="12,2 23,21 1,21" fill="#3B82F6" stroke="#ffffff" strokeWidth="2" />
+                              </svg>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between">
+                                <strong className="text-blue-900 block font-bold">
+                                  PPK (Pusat Pelayanan Kawasan)
+                                </strong>
+                                <span className="text-[9px] font-mono text-blue-600 font-bold bg-white px-1.5 py-0.5 rounded border border-blue-200">
+                                  Segitiga Biru
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-slate-600 block mt-0.5">
+                                Meliputi <strong>Purwodadi, Grabag, Kemiri–Pituruh, Bruno, dan Bener</strong> untuk melayani skala antar-kecamatan.
+                              </span>
+                            </div>
+                          </li>
+
+                          {/* PPL */}
+                          <li className="p-2 rounded-xl border border-emerald-100 bg-emerald-50/40 hover:bg-emerald-50 transition-colors flex items-start gap-2.5">
+                            <div className="shrink-0 mt-0.5 flex flex-col items-center">
+                              <svg width="18" height="18" viewBox="0 0 24 24" className="drop-shadow-xs">
+                                <polygon points="12,2 23,21 1,21" fill="#10B981" stroke="#ffffff" strokeWidth="2" />
+                              </svg>
+                            </div>
+                            <div className="flex-1 min-w-0">
+                              <div className="flex items-center justify-between">
+                                <strong className="text-emerald-900 block font-bold">
+                                  PPL (Pusat Pelayanan Lingkungan)
+                                </strong>
+                                <span className="text-[9px] font-mono text-emerald-600 font-bold bg-white px-1.5 py-0.5 rounded border border-emerald-200">
+                                  Segitiga Hijau
+                                </span>
+                              </div>
+                              <span className="text-[10px] text-slate-600 block mt-0.5">
+                                Tersebar di pusat lingkungan seperti <strong>Butuh, Ngombol, Bagelen, Kaligesing, Gebang, dan Banyuurip</strong>.
+                              </span>
+                            </div>
+                          </li>
+                        </ul>
+                      </div>
+
+                      {/* 2. SISTEM JARINGAN PRASARANA */}
+                      <div className="space-y-3">
+                        {/* A. Sistem Jaringan Transportasi */}
+                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
+                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
+                            A. Sistem Jaringan Transportasi
+                          </h4>
+                          <ul className="space-y-2 text-[11px] text-slate-800">
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-1.5 bg-[#dc2626] rounded-xs shrink-0 shadow-2xs" />
+                                <span>Jalan Arteri Primer</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Merah tebal</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-1 bg-[#ea580c] rounded-xs shrink-0 shadow-2xs" />
+                                <span>Jalan Kolektor Primer</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Oranye tebal</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-1 bg-[#f59e0b] rounded-xs shrink-0" />
+                                <span>Jalan Kolektor Sekunder</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Amber</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 bg-[#eab308] rounded-xs shrink-0" />
+                                <span>Jalan Lokal Primer</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Kuning emas</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 bg-[#ca8a04] rounded-xs shrink-0" />
+                                <span>Jalan Lokal Sekunder</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Kuning tipis</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#16a34a] shrink-0" />
+                                <span>Jalan Strategis</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Hijau</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 bg-[#64748b] rounded-xs shrink-0" />
+                                <span>Jalan Lingkungan Sekunder</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Abu-abu</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#7c3aed] shrink-0" />
+                                <span>Jalan Khusus</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Ungu</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#0f172a] shrink-0" />
+                                <span>Jaringan Jalur Kereta Api Antarkota</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Hitam</span>
+                            </li>
+                          </ul>
+                        </div>
+
+                        {/* B. Jaringan Transportasi Laut */}
+                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
+                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
+                            B. Jaringan Transportasi Pesisir
+                          </h4>
+                          <ul className="space-y-2 text-[11px] text-slate-800">
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#2563eb] shrink-0" />
+                                <span>Alur Pelayaran Nelayan</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Garis putus-putus Biru</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-blue-600 text-white text-[11px] flex items-center justify-center rounded-full border border-white shadow-2xs shrink-0">⚓</div>
+                                <span>Pelabuhan Perikanan Pantai (PPI)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">PPI Kertojayan Grabag</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-3.5 h-3.5 bg-black rounded-xs border border-white shadow-2xs shrink-0 ml-0.5" />
+                                <span>Prasarana Penunjang Pesisir</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Perikanan & industri selatan</span>
+                            </li>
+                          </ul>
+                        </div>
+
+                        {/* C. Jaringan Energi */}
+                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
+                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
+                            C. Jaringan Energi
+                          </h4>
+                          <ul className="space-y-2 text-[11px] text-slate-800">
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-1 bg-[#dc2626] rounded-xs shrink-0 shadow-2xs" />
+                                <span>SUTT (Saluran Udara Tegangan Tinggi 150 kV)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Garis lurus Merah</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 bg-[#2563eb] rounded-xs shrink-0" />
+                                <span>SUTM (Saluran Udara Tegangan Menengah)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Garis lurus Biru</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-4 h-4 bg-amber-400 border border-red-600 rounded-xs shrink-0 flex items-center justify-center text-[8px] font-bold">GI</div>
+                                <span>Gardu Induk Purworejo 150 kV</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Ikon kotak Kuning/Merah</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-amber-400 text-black text-[11px] flex items-center justify-center rounded-full border border-white shadow-2xs font-bold shrink-0">⚡</div>
+                                <span>Pembangkit Energi Baru & Hidro</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">PLTM/PLTA Bendungan Bener</span>
+                            </li>
+                          </ul>
+                        </div>
+
+                        {/* D. Jaringan Telekomunikasi */}
+                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
+                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
+                            D. Jaringan Telekomunikasi
+                          </h4>
+                          <ul className="space-y-2 text-[11px] text-slate-800">
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#16a34a] shrink-0" />
+                                <span>Jaringan Tetap (Serat Optik)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Garis putus-putus Hijau</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-red-600 text-white text-[11px] flex items-center justify-center rounded-full border border-white shadow-2xs shrink-0">🗼</div>
+                                <span>Menara BTS (Jaringan Bergerak)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Ikon menara Merah</span>
+                            </li>
+                          </ul>
+                        </div>
+
+                        {/* E. Jaringan Sumber Daya Air */}
+                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
+                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
+                            E. Jaringan Sumber Daya Air
+                          </h4>
+                          <ul className="space-y-2 text-[11px] text-slate-800">
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-1.5 bg-[#0284c7] rounded-xs shrink-0 shadow-2xs" />
+                                <span>Jaringan Irigasi Primer</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">DI Wadaslintang, Kedung Putri</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 bg-[#38bdf8] rounded-xs shrink-0" />
+                                <span>Jaringan Irigasi Sekunder</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Garis biru tipis</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#0ea5e9] shrink-0" />
+                                <span>Jaringan Air Baku Air Bersih (SPAM)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Garis putus-putus Biru</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-sky-600 text-white text-[11px] flex items-center justify-center rounded-md border border-white shadow-2xs shrink-0">🌊</div>
+                                <span>Bendungan</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">PSN Bendungan Bener</span>
+                            </li>
+                          </ul>
+                        </div>
+
+                        {/* F. Jaringan Prasarana Lainnya */}
+                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
+                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
+                            F. Jaringan Prasarana Lainnya
+                          </h4>
+                          <ul className="space-y-2 text-[11px] text-slate-800">
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-stone-700 text-white text-[11px] flex items-center justify-center rounded-md border border-white shadow-2xs shrink-0">🗑️</div>
+                                <span>TPA (Tempat Pemrosesan Akhir Sampah)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Kab. Purworejo</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-cyan-700 text-white text-[11px] flex items-center justify-center rounded-md border border-white shadow-2xs shrink-0">💧</div>
+                                <span>IPAL (Instalasi Pengolahan Air Limbah)</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Ikon khusus sanitasi</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-5 h-5 bg-amber-500 text-black text-[11px] font-bold flex items-center justify-center rounded-md border border-black shadow-2xs shrink-0">☣️</div>
+                                <span>Sistem Pengelolaan Limbah B3</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Kabupaten Purworejo</span>
+                            </li>
+                            <li className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-2.5">
+                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#f97316] shrink-0" />
+                                <span>Jalur Evakuasi Bencana</span>
+                              </div>
+                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Oranye/Merah</span>
+                            </li>
+                          </ul>
+                        </div>
+                      </div>
+
+                      {/* Quick Map Controls for Struktur Ruang */}
+                      <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex flex-col gap-2.5">
+                        <div className="flex items-center justify-between">
+                          <span className="text-[11px] font-bold text-slate-800">
+                            Layer Struktur Ruang pada Peta
+                          </span>
+                          <button
+                            onClick={() => {
+                              soundEffects.playClick();
+                              setShowStrukturRuang(!showStrukturRuang);
+                            }}
+                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs ${
+                              showStrukturRuang
+                                ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
+                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
+                            }`}
+                          >
+                            {showStrukturRuang ? 'Layer Aktif ✓' : 'Tampilkan Layer'}
+                          </button>
+                        </div>
+
+                        {showStrukturRuang && (
+                          <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-3">
+                            <span className="text-[10px] text-slate-600 font-medium">Transparansi Jaringan:</span>
+                            <div className="flex items-center gap-2">
+                              <input
+                                type="range"
+                                min="0.1"
+                                max="1"
+                                step="0.05"
+                                value={strukturRuangOpacity}
+                                onChange={(e) => setStrukturRuangOpacity(Number(e.target.value))}
+                                className="w-24 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                              />
+                              <span className="text-[10px] font-mono text-slate-600 w-8 text-right">
+                                {Math.round(strukturRuangOpacity * 100)}%
+                              </span>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 3: TEMATIK (ADMINISTRASI, POLA RUANG, STRUKTUR RUANG)
+                 ================================================================= */}
+              {activeDrawer === 'tematik' && (
+                <div className="space-y-3 text-xs font-sans">
+                  {/* Theme 1: Administrasi */}
+                  <div
+                    onClick={() => {
+                      soundEffects.playClick();
+                      setMapTheme('administrasi');
+                      setShowPolaRuang(false);
+                      setActiveLegendSubtab('administrasi');
+                    }}
+                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                      mapTheme === 'administrasi'
+                        ? 'bg-blue-50/80 border-blue-500 shadow-sm'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <Landmark className="w-4 h-4 text-blue-600" />
+                        <h4 className="font-bold text-slate-900">Peta Administrasi 16 Kecamatan</h4>
+                      </div>
+                      {mapTheme === 'administrasi' && (
+                        <span className="w-2 h-2 rounded-full bg-blue-600"></span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 text-[11px] leading-relaxed">
+                      Sesuai Perda No. 10/2021 dengan 16 warna pastel kecamatan resmi dan pusat kabupaten di Kecamatan Purworejo.
+                    </p>
+                  </div>
+
+                  {/* Theme 2: Pola Ruang */}
+                  <div
+                    onClick={() => {
+                      soundEffects.playClick();
+                      setMapTheme('pola_ruang');
+                      enablePolaRuangLayer();
+                      setActiveLegendSubtab('pola_ruang');
+                    }}
+                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                      mapTheme === 'pola_ruang'
+                        ? 'bg-emerald-50/80 border-emerald-500 shadow-sm'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <Trees className="w-4 h-4 text-emerald-600" />
+                        <h4 className="font-bold text-slate-900">Peta Pola Ruang (Lindung & KP2B)</h4>
+                      </div>
+                      {mapTheme === 'pola_ruang' && (
+                        <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 text-[11px] leading-relaxed">
+                      Menampilkan Kawasan Lindung Perbukitan Menoreh, Suaka Pesisir, Sempadan Bendungan Bener, dan KP2B ±29.273 Ha.
+                    </p>
+                  </div>
+
+                  {/* Theme 3: Struktur Ruang */}
+                  <div
+                    onClick={() => {
+                      soundEffects.playClick();
+                      setMapTheme('struktur_ruang');
+                      setShowStrukturRuang(true);
+                      setActiveLegendSubtab('struktur_ruang');
+                    }}
+                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
+                      mapTheme === 'struktur_ruang'
+                        ? 'bg-indigo-50/80 border-indigo-500 shadow-sm'
+                        : 'bg-white border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1.5">
+                      <div className="flex items-center gap-2">
+                        <Network className="w-4 h-4 text-indigo-600" />
+                        <h4 className="font-bold text-slate-900">Peta Struktur Ruang</h4>
+                      </div>
+                      {mapTheme === 'struktur_ruang' && (
+                        <span className="w-2 h-2 rounded-full bg-indigo-600"></span>
+                      )}
+                    </div>
+                    <p className="text-slate-600 text-[11px] leading-relaxed">
+                      Hierarki sistem pusat permukiman (PKL Purworejo & Kutoarjo, PPK, PPL) dan sistem jaringan transportasi/energi wilayah.
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* =================================================================
+                  TAB 4: BASEMAP (MATCHING REFERENCE IMAGE 1 & 2)
+                 ================================================================= */}
+              {activeDrawer === 'basemap' && (
+                <div className="grid grid-cols-2 gap-3 text-xs font-sans">
+                  {/* Basemap 1: OSM */}
+                  <div
+                    onClick={() => handleChangeBasemap('osm')}
+                    className={`p-3 rounded-2xl border transition-all cursor-pointer text-left ${
+                      selectedBasemap === 'osm'
+                        ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-600/20'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="h-16 rounded-xl bg-slate-200 mb-2 flex items-center justify-center font-bold text-slate-500 text-xs overflow-hidden border border-slate-300">
+                      Standard OSM
+                    </div>
+                    <span className="font-bold text-slate-900 block text-xs">OpenStreetMap</span>
+                    <span className="text-[10px] text-slate-500">Peta Vektor Standar</span>
+                  </div>
+
+                  {/* Basemap 2: Satelit */}
+                  <div
+                    onClick={() => handleChangeBasemap('satelit')}
+                    className={`p-3 rounded-2xl border transition-all cursor-pointer text-left ${
+                      selectedBasemap === 'satelit'
+                        ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-600/20'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="h-16 rounded-xl bg-slate-800 text-white mb-2 flex items-center justify-center font-bold text-xs overflow-hidden border border-slate-700">
+                      Citra Satelit
+                    </div>
+                    <span className="font-bold text-slate-900 block text-xs">Esri Imagery</span>
+                    <span className="text-[10px] text-slate-500">Foto Udara Resolusi Tinggi</span>
+                  </div>
+
+                  {/* Basemap 3: Positron (Minimalis Bersih) */}
+                  <div
+                    onClick={() => handleChangeBasemap('positron')}
+                    className={`p-3 rounded-2xl border transition-all cursor-pointer text-left ${
+                      selectedBasemap === 'positron'
+                        ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-600/20'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="h-16 rounded-xl bg-slate-100 text-slate-600 mb-2 flex items-center justify-center font-bold text-xs overflow-hidden border border-slate-300">
+                      Positron Bersih
+                    </div>
+                    <span className="font-bold text-slate-900 block text-xs">CartoDB Light</span>
+                    <span className="text-[10px] text-slate-500">Minimalis & Kontras Poligon</span>
+                  </div>
+
+                  {/* Basemap 4: Topo */}
+                  <div
+                    onClick={() => handleChangeBasemap('topo')}
+                    className={`p-3 rounded-2xl border transition-all cursor-pointer text-left ${
+                      selectedBasemap === 'topo'
+                        ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-600/20'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="h-16 rounded-xl bg-amber-50 text-amber-800 mb-2 flex items-center justify-center font-bold text-xs overflow-hidden border border-amber-200">
+                      Kontur Topo
+                    </div>
+                    <span className="font-bold text-slate-900 block text-xs">OpenTopoMap</span>
+                    <span className="text-[10px] text-slate-500">Garis Ketinggian / Morfologi</span>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Drawer Footer */}
+            <div className="p-3.5 bg-slate-50 border-t border-slate-200 text-[10px] text-slate-500 flex items-center justify-between">
+              <span>Simtaru Purworejo</span>
+              <span className="font-mono text-blue-600 font-bold">WGS 84 / UTM 49S</span>
+            </div>
+          </aside>
+        )}
+      </div>
+
+      {/* =========================================================================
+          3. UPLOAD SPASIAL MODAL (SHP / KML / GEOJSON)
+         ========================================================================= */}
+      {isUploadModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
+          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl relative border border-slate-200 text-slate-900">
+            <button
+              onClick={() => setIsUploadModalOpen(false)}
+              aria-label="Tutup modal unggah spasial"
+              className="absolute top-4 right-4 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+                <UploadCloud className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-base text-slate-900">Upload Data Spasial</h3>
+                <p className="text-xs text-slate-500">Tampilkan layer GeoJSON atau JSON WGS84 Anda di peta</p>
+              </div>
+            </div>
+
+            <label className="border-2 border-dashed border-slate-300 hover:border-blue-500 rounded-2xl p-6 flex flex-col items-center justify-center gap-2 cursor-pointer transition-colors bg-slate-50/50">
+              <FileCheck className="w-8 h-8 text-blue-600" />
+              <span className="text-xs font-bold text-slate-800">Pilih file GeoJSON atau JSON</span>
+              <span className="text-[10px] text-slate-400">Maksimum ukuran 15 MB</span>
+              <input
+                type="file"
+                accept=".json,.geojson"
+                onChange={handleFileUpload}
+                className="hidden"
+              />
+            </label>
+
+            <div className="mt-4 text-[11px] text-slate-500 leading-relaxed bg-slate-50 p-3 rounded-xl border border-slate-200">
+              Data yang Anda unggah diproses langsung di browser secara aman tanpa disimpan di server luar.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          4. PRINT OFFICIAL ITR SHEET MODAL
+         ========================================================================= */}
+      {isPrintModalOpen && selectedItr && !selectedItr.isOutsideBoneBolango && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md overflow-y-auto">
+          <div className="bg-white text-slate-900 max-w-xl w-full rounded-3xl p-6 sm:p-8 shadow-2xl relative my-6 animate-in fade-in zoom-in-95 duration-150 font-sans border border-slate-200">
+            <button
+              onClick={() => setIsPrintModalOpen(false)}
+              aria-label="Tutup lembar cetak ITR"
+              className="absolute top-5 right-5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="pb-3 border-b-2 border-slate-900 mb-4 flex items-center justify-center gap-3">
+              <img
+                src="/assets/aistudio/Logo_Kabupaten_Purworejo_75094340.png"
+                alt="Lambang Kabupaten Purworejo"
+                className="w-11 h-11 object-contain shrink-0"
+              />
+              <div className="text-center">
+                <h3 className="font-black text-sm uppercase tracking-tight text-slate-900">
+                  PEMERINTAH KABUPATEN PURWOREJO
+                </h3>
+                <h4 className="font-bold text-xs uppercase text-slate-700">
+                  DINAS PEKERJAAN UMUM DAN PENATAAN RUANG
+                </h4>
+                <p className="text-[10px] text-slate-500 font-sans mt-0.5">
+                  LEMBAR INFORMASI TATA RUANG (ITR) MANDIRI &bull; PERDA NO. 10 TAHUN 2021
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-3 text-xs font-sans">
+              <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-2 gap-2">
+                <div>
+                  <span className="text-[10px] text-slate-500 block">WILAYAH (DESA / KECAMATAN)</span>
+                  <span className="font-bold text-slate-900">
+                    {selectedItr.desaName ? `Desa ${selectedItr.desaName}, Kec. ` : ''}
+                    {selectedItr.kecamatanName}
+                  </span>
+                </div>
+                <div>
+                  <span className="text-[10px] text-slate-500 block">KODE / LUAS</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {selectedItr.kodeWilayah || '-'} ({selectedItr.luasKm2} km²)
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-[10px] text-slate-500 block">KOORDINAT TITIK</span>
+                  <span className="font-mono font-bold text-slate-900">
+                    {Math.abs(selectedItr.lat)}&deg; {selectedItr.lat < 0 ? 'S' : 'N'}, {selectedItr.lng}&deg; E
+                  </span>
+                </div>
+                <div className="col-span-2">
+                  <span className="text-[10px] text-slate-500 block">PERUNTUKAN RUANG</span>
+                  <span className="font-bold text-slate-900">
+                    [{selectedItr.zoneCode}] {selectedItr.zoneName}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[11px] font-bold text-slate-800 block mb-1">
+                  Status Kesesuaian Ruang:
+                </span>
+                <div className="p-2 rounded-xl border bg-slate-50 font-bold text-slate-900">
+                  {selectedItr.statusLabel}
+                </div>
+              </div>
+
+              <div>
+                <span className="text-[11px] font-bold text-slate-800 block mb-1">
+                  Ketentuan Intensitas Bangunan:
+                </span>
+                <table className="w-full border-collapse border border-slate-200 text-slate-800 text-[11px]">
+                  <tbody>
+                    <tr className="border-b border-slate-200">
+                      <td className="p-2 bg-slate-50">Koefisien Dasar Bangunan (KDB Maks)</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.kdbMax}%</td>
+                    </tr>
+                    <tr className="border-b border-slate-200">
+                      <td className="p-2 bg-slate-50">Koefisien Lantai Bangunan (KLB Maks)</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.klbMax}</td>
+                    </tr>
+                    <tr className="border-b border-slate-200">
+                      <td className="p-2 bg-slate-50">Koefisien Dasar Hijau (KDH Min)</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.kdhMin}%</td>
+                    </tr>
+                    <tr>
+                      <td className="p-2 bg-slate-50">Garis Sempadan Bangunan (GSB Min)</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.gsbMin} Meter</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div className="mt-5 flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+              <button
+                onClick={() => setIsPrintModalOpen(false)}
+                className="px-3.5 py-2 rounded-xl text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+              >
+                Tutup
+              </button>
+              <button
+                onClick={() => window.print()}
+                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+              >
+                <Printer className="w-3.5 h-3.5" />
+                <span>Cetak Lembar ITR</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* =========================================================================
+          5. ITBX RDTR IFRAME MODAL (PER SUB-LAYER RDTR)
+         ========================================================================= */}
+      {isItbxModalOpen && selectedItr && (() => {
+        const itbxConfig = getRdtrItbxConfig(selectedItr.sourceLayer);
+        if (!itbxConfig) return null;
+        return (
+          <div className="fixed inset-0 z-50 w-screen h-screen bg-white text-slate-900 flex flex-col overflow-hidden font-sans">
+            <div className="px-4 sm:px-6 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4 shrink-0">
+              <div className="min-w-0">
+                <h3 className="font-bold text-sm sm:text-base text-slate-900 truncate">
+                  {itbxConfig.title}
+                </h3>
+                <p className="text-[11px] text-slate-500 truncate">
+                  Zona [{selectedItr.aturan?.kodeZona || selectedItr.zoneCode}] {selectedItr.aturan?.namaKawasan || selectedItr.zoneName} · {itbxConfig.subtitle}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  soundEffects.playClick();
+                  setIsItbxModalOpen(false);
+                }}
+                aria-label="Tutup ketentuan ITBX"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-200/80 hover:bg-slate-300 text-slate-800 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+              >
+                <X className="w-4 h-4" />
+                <span>Tutup</span>
+              </button>
+            </div>
+
+            <div className="flex-1 w-full bg-white flex flex-col overflow-hidden">
+              <iframe
+                src={itbxConfig.src}
+                title={itbxConfig.title}
+                allowFullScreen
+                className="w-full h-full border-0 bg-white"
+              />
+            </div>
+          </div>
+        );
+      })()}
+    </div>
+  );
+};
