@@ -22,6 +22,13 @@ import {
   parseKetentuanPemanfaatanCsv,
   getKetentuanPemanfaatanForRtrwZone
 } from '../utils/ketentuanPemanfaatanRtrw';
+import {
+  INTENSITAS_PWJ_KTA_FALLBACK,
+  INTENSITAS_BORDER_YIA_FALLBACK,
+  RdtrIntensitasRow,
+  parseRdtrIntensitasCsv,
+  resolveRdtrIntensitas
+} from '../utils/rdtrIntensitas';
 export {
   aturanZonasi,
   getAturanZonasi,
@@ -105,7 +112,10 @@ interface ClickedItrResult {
   kdbMax: number;
   klbMax: number;
   kdhMin: number;
-  gsbMin: number;
+  kdbDisplay?: string;
+  klbDisplay?: string;
+  kdhDisplay?: string;
+  intensitasNote?: string;
   description: string;
   permitRecommendations: string[];
   aturan?: AturanZonasiItem;
@@ -463,6 +473,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [rtrwKetentuanRows, setRtrwKetentuanRows] = useState<RtrwKetentuanRow[]>(
     KETENTUAN_PEMANFAATAN_RTRW_CSV_DATA
   );
+  const rdtrPwjIntensitasRef = useRef<RdtrIntensitasRow[]>(INTENSITAS_PWJ_KTA_FALLBACK);
+  const rdtrBorderIntensitasRef = useRef<RdtrIntensitasRow[]>(INTENSITAS_BORDER_YIA_FALLBACK);
 
   const getRdtrItbxConfig = (sourceLayer?: string) => {
     const lower = (sourceLayer || '').toLowerCase();
@@ -1136,6 +1148,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               inspectionMarkerRef.current.bindPopup(pinPopupHtml, { closeButton: true, autoPan: false }).openPopup();
             }
 
+            const resolvedIntensitas = resolveRdtrIntensitas(
+              sourceLayerLabel,
+              p.NAMOBJ,
+              aturan.namaKawasan,
+              aturan.intensitasBangunan?.kdbMax ?? (isLindung ? 0 : 60),
+              aturan.intensitasBangunan?.klbMax ?? (isLindung ? 0 : 2.0),
+              aturan.intensitasBangunan?.kdhMin ?? (isLindung ? 90 : 20),
+              rdtrPwjIntensitasRef.current,
+              rdtrBorderIntensitasRef.current
+            );
+
             setSelectedItr({
               lat: Number(e.latlng.lat.toFixed(5)),
               lng: Number(e.latlng.lng.toFixed(5)),
@@ -1148,10 +1171,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               category: aturan.category,
               status: statusVal,
               statusLabel: statusLabelVal,
-              kdbMax: aturan.intensitasBangunan?.kdbMax ?? (isLindung ? 0 : 60),
-              klbMax: aturan.intensitasBangunan?.klbMax ?? (isLindung ? 0 : 2.0),
-              kdhMin: aturan.intensitasBangunan?.kdhMin ?? (isLindung ? 90 : 20),
-              gsbMin: aturan.intensitasBangunan?.gsbMin ?? 5,
+              kdbMax: resolvedIntensitas.kdbMax,
+              klbMax: resolvedIntensitas.klbMax,
+              kdhMin: resolvedIntensitas.kdhMin,
+              kdbDisplay: resolvedIntensitas.kdbDisplay,
+              klbDisplay: resolvedIntensitas.klbDisplay,
+              kdhDisplay: resolvedIntensitas.kdhDisplay,
+              intensitasNote: resolvedIntensitas.note,
               description: `${aturan.namaKawasan} (${aturan.luasTotal} - ${aturan.rujukanLuas}). Ketentuan pemanfaatan: ${aturan.rujukanPemanfaatan}.`,
               permitRecommendations: aturan.ketentuanPemanfaatan.diperbolehkan || [],
               aturan: aturan,
@@ -1191,25 +1217,44 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       }
     };
 
-    fetchOptionalGeoJson('/pola_ruang.json')
-      .then((data) => {
-        if (!data) return;
-        if (polaRuangLayerRef.current && mapInstanceRef.current?.hasLayer(polaRuangLayerRef.current)) {
-          mapInstanceRef.current.removeLayer(polaRuangLayerRef.current);
+    const POLA_RUANG_GITHUB_URLS = [
+      'https://raw.githubusercontent.com/nontonyutubyutub-lang/SinTaru2/main/public/pola_ruang.json',
+      'https://raw.githubusercontent.com/rdtrprojo123-glitch/SinTaru_Studio2/main/public/pola_ruang.json',
+    ];
+
+    const loadPolaRuangRtrw = async () => {
+      let data = await fetchOptionalGeoJson('/pola_ruang.json');
+      if (!data) {
+        for (const fallbackUrl of POLA_RUANG_GITHUB_URLS) {
+          data = await fetchOptionalGeoJson(fallbackUrl);
+          if (data) break;
         }
-        const { layer, nextCounts, totalFeatures } = createPolaRuangGeoJsonLayer(
-          data,
-          'Rencana Tata Ruang Wilayah Kab. Purworejo'
-        );
-        polaRuangLayerRef.current = layer;
-        setPolaRuangCounts(nextCounts);
-        setPolaRuangTotalFeatures(totalFeatures);
-        setIsPolaRuangLoaded(true);
-        setPolaRuangFileName('pola_ruang.json');
-      })
-      .catch((err) => {
-        console.warn('Pola Ruang RTRW belum termuat:', err);
-      });
+      }
+      if (!data) return;
+
+      const validFeatures = (data.features || []).filter(
+        (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
+      );
+      if (validFeatures.length === 0) return;
+
+      const cleanData = { ...data, features: validFeatures };
+      if (polaRuangLayerRef.current && mapInstanceRef.current?.hasLayer(polaRuangLayerRef.current)) {
+        mapInstanceRef.current.removeLayer(polaRuangLayerRef.current);
+      }
+      const { layer, nextCounts, totalFeatures } = createPolaRuangGeoJsonLayer(
+        cleanData,
+        'Rencana Tata Ruang Wilayah Kab. Purworejo'
+      );
+      polaRuangLayerRef.current = layer;
+      setPolaRuangCounts(nextCounts);
+      setPolaRuangTotalFeatures(totalFeatures);
+      setIsPolaRuangLoaded(true);
+      setPolaRuangFileName('pola_ruang.json');
+    };
+
+    loadPolaRuangRtrw().catch((err) => {
+      console.warn('Pola Ruang RTRW belum termuat:', err);
+    });
 
     fetchOptionalGeoJson('/RDTR_PWJ-KTA.json')
       .then((data) => {
@@ -1315,6 +1360,32 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       })
       .catch((err) => {
         console.warn('Ketentuan Pemanfaatan RTRW CSV fallback digunakan:', err);
+      });
+
+    fetch('/assets/aistudio/Intensitas_PWJ_40bc0335.csv')
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((csvText) => {
+        if (!csvText) return;
+        const parsed = parseRdtrIntensitasCsv(csvText);
+        if (parsed.length > 0) {
+          rdtrPwjIntensitasRef.current = parsed;
+        }
+      })
+      .catch((err) => {
+        console.warn('Intensitas RDTR PWJ-KTA CSV fallback digunakan:', err);
+      });
+
+    fetch('/assets/aistudio/Intensitas_Border_7da0a76b.csv')
+      .then((res) => (res.ok ? res.text() : ''))
+      .then((csvText) => {
+        if (!csvText) return;
+        const parsed = parseRdtrIntensitasCsv(csvText);
+        if (parsed.length > 0) {
+          rdtrBorderIntensitasRef.current = parsed;
+        }
+      })
+      .catch((err) => {
+        console.warn('Intensitas RDTR Border YIA CSV fallback digunakan:', err);
       });
   }, []);
 
@@ -1813,6 +1884,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         ${desaName || kecName ? `<div style="font-size: 10.5px; color: #334155; margin-top: 4px; padding-top: 4px; border-top: 1px solid #e2e8f0;">${desaName ? `<strong>Desa ${desaName}</strong>` : ''}${desaName && kecName ? ' &bull; ' : ''}${kecName ? `Kec. ${kecName}` : ''}</div>` : ''}
       </div>`;
 
+      const resolvedIntensitas = resolveRdtrIntensitas(
+        matchedPolaSource,
+        p.NAMOBJ,
+        aturan.namaKawasan,
+        aturan.intensitasBangunan?.kdbMax ?? (isLindung ? 0 : 60),
+        aturan.intensitasBangunan?.klbMax ?? (isLindung ? 0 : 2.0),
+        aturan.intensitasBangunan?.kdhMin ?? (isLindung ? 90 : 20),
+        rdtrPwjIntensitasRef.current,
+        rdtrBorderIntensitasRef.current
+      );
+
       setSelectedItr({
         lat: Number(lat.toFixed(5)),
         lng: Number(lng.toFixed(5)),
@@ -1825,10 +1907,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         category: aturan.category,
         status: statusVal,
         statusLabel: statusLabelVal,
-        kdbMax: aturan.intensitasBangunan?.kdbMax ?? (isLindung ? 0 : 60),
-        klbMax: aturan.intensitasBangunan?.klbMax ?? (isLindung ? 0 : 2.0),
-        kdhMin: aturan.intensitasBangunan?.kdhMin ?? (isLindung ? 90 : 20),
-        gsbMin: aturan.intensitasBangunan?.gsbMin ?? 5,
+        kdbMax: resolvedIntensitas.kdbMax,
+        klbMax: resolvedIntensitas.klbMax,
+        kdhMin: resolvedIntensitas.kdhMin,
+        kdbDisplay: resolvedIntensitas.kdbDisplay,
+        klbDisplay: resolvedIntensitas.klbDisplay,
+        kdhDisplay: resolvedIntensitas.kdhDisplay,
+        intensitasNote: resolvedIntensitas.note,
         description: `${aturan.namaKawasan} (${aturan.luasTotal} - ${aturan.rujukanLuas}). Ketentuan pemanfaatan: ${aturan.rujukanPemanfaatan}.`,
         permitRecommendations: aturan.ketentuanPemanfaatan.diperbolehkan || [],
         aturan: aturan,
@@ -2516,24 +2601,31 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   <span className="font-bold text-[11px] uppercase tracking-wide text-slate-500 block">
                     Parameter Intensitas Bangunan
                   </span>
-                  <div className="grid grid-cols-4 gap-2 text-center font-mono py-1">
+                  <div className="grid grid-cols-3 gap-2 text-center font-mono py-1">
                     <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                       <div className="text-[9px] text-slate-500 font-sans">KDB Maks</div>
-                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.kdbMax}%</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">
+                        {selectedItr.kdbDisplay ?? `${selectedItr.kdbMax}%`}
+                      </div>
                     </div>
                     <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                       <div className="text-[9px] text-slate-500 font-sans">KLB Maks</div>
-                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.klbMax}</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">
+                        {selectedItr.klbDisplay ?? selectedItr.klbMax}
+                      </div>
                     </div>
                     <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
                       <div className="text-[9px] text-slate-500 font-sans">KDH Min</div>
-                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.kdhMin}%</div>
-                    </div>
-                    <div className="p-2 rounded-xl bg-slate-50 border border-slate-200">
-                      <div className="text-[9px] text-slate-500 font-sans">GSB Min</div>
-                      <div className="font-black text-blue-700 text-xs mt-0.5">{selectedItr.gsbMin}m</div>
+                      <div className="font-black text-blue-700 text-xs mt-0.5">
+                        {selectedItr.kdhDisplay ?? `${selectedItr.kdhMin}%`}
+                      </div>
                     </div>
                   </div>
+                  {selectedItr.intensitasNote && (
+                    <p className="text-[10px] text-slate-500 leading-snug pt-0.5">
+                      {selectedItr.intensitasNote}
+                    </p>
+                  )}
                 </div>
               )}
 
@@ -4211,22 +4303,23 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   <tbody>
                     <tr className="border-b border-slate-200">
                       <td className="p-2 bg-slate-50">Koefisien Dasar Bangunan (KDB Maks)</td>
-                      <td className="p-2 font-bold text-right">{selectedItr.kdbMax}%</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.kdbDisplay ?? `${selectedItr.kdbMax}%`}</td>
                     </tr>
                     <tr className="border-b border-slate-200">
                       <td className="p-2 bg-slate-50">Koefisien Lantai Bangunan (KLB Maks)</td>
-                      <td className="p-2 font-bold text-right">{selectedItr.klbMax}</td>
-                    </tr>
-                    <tr className="border-b border-slate-200">
-                      <td className="p-2 bg-slate-50">Koefisien Dasar Hijau (KDH Min)</td>
-                      <td className="p-2 font-bold text-right">{selectedItr.kdhMin}%</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.klbDisplay ?? selectedItr.klbMax}</td>
                     </tr>
                     <tr>
-                      <td className="p-2 bg-slate-50">Garis Sempadan Bangunan (GSB Min)</td>
-                      <td className="p-2 font-bold text-right">{selectedItr.gsbMin} Meter</td>
+                      <td className="p-2 bg-slate-50">Koefisien Dasar Hijau (KDH Min)</td>
+                      <td className="p-2 font-bold text-right">{selectedItr.kdhDisplay ?? `${selectedItr.kdhMin}%`}</td>
                     </tr>
                   </tbody>
                 </table>
+                {selectedItr.intensitasNote && (
+                  <p className="text-[10px] text-slate-500 mt-1.5 leading-snug">
+                    {selectedItr.intensitasNote}
+                  </p>
+                )}
               </div>
             </div>
 
