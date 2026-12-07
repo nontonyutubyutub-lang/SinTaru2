@@ -409,7 +409,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const strukturRuangLayerRef = useRef<L.GeoJSON | null>(null);
 
   // UI State matching Modern GIS Portal Reference
-  const [activeDrawer, setActiveDrawer] = useState<DrawerTab | null>('layer');
+  const [activeDrawer, setActiveDrawer] = useState<DrawerTab | null>(() =>
+    typeof window !== 'undefined' && window.innerWidth >= 768 ? 'layer' : null
+  );
   const [mapTheme, setMapTheme] = useState<MapTheme>('administrasi');
   const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'positron' | 'topo'>('osm');
 
@@ -696,6 +698,14 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       setSelectedItr(null);
     });
 
+    const handleMapResize = () => {
+      if (isActive && isMapAlive(map)) {
+        map.invalidateSize();
+      }
+    };
+    window.addEventListener('resize', handleMapResize);
+    window.addEventListener('orientationchange', handleMapResize);
+
     const timer = setTimeout(() => {
       if (isActive && isMapAlive(map)) {
         map.invalidateSize();
@@ -706,6 +716,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       isActive = false;
       abortController.abort();
       clearTimeout(timer);
+      window.removeEventListener('resize', handleMapResize);
+      window.removeEventListener('orientationchange', handleMapResize);
       try {
         map.stop();
         map.remove();
@@ -2064,35 +2076,35 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   };
 
   return (
-    <div className="relative w-screen h-screen bg-[#f1f5f9] text-slate-900 flex flex-col overflow-hidden font-sans select-none">
+    <div className="relative w-full h-[100dvh] bg-[#f1f5f9] text-slate-900 flex flex-col overflow-hidden font-sans select-none">
       {/* =========================================================================
           1. CLEAN TOP HEADER BAR (MODERN & SLIM)
          ========================================================================= */}
-      <header className="relative z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-4 py-2.5 flex items-center justify-between gap-3 shadow-xs font-sans">
+      <header className="relative z-30 bg-white/95 backdrop-blur-md border-b border-slate-200/80 px-2.5 sm:px-4 py-2 sm:py-2.5 flex items-center justify-between gap-2 sm:gap-3 shadow-xs font-sans">
         {/* Left: Back & Branding */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
           <button
             onClick={() => {
               soundEffects.playClick();
               onBackToHome();
             }}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-all cursor-pointer"
+            className="inline-flex items-center gap-1 sm:gap-1.5 px-2.5 sm:px-3 py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-semibold transition-all cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5 text-blue-600" />
             <span>Kembali</span>
           </button>
 
-          <div className="flex items-center gap-2 pl-3 border-l border-slate-200">
+          <div className="flex items-center gap-2 pl-2 sm:pl-3 border-l border-slate-200 min-w-0">
             <img
               src="/assets/aistudio/Logo_Kabupaten_Purworejo_75094340.png"
               alt="Lambang Kabupaten Purworejo"
-              className="w-8 h-8 object-contain shrink-0"
+              className="w-7 h-7 sm:w-8 sm:h-8 object-contain shrink-0"
             />
-            <div>
-              <h1 className="font-bold text-xs sm:text-sm text-slate-900 leading-tight">
-                WebGIS Tata Ruang &bull; <span className="text-blue-600 font-extrabold">Purworejo</span>
+            <div className="min-w-0">
+              <h1 className="font-bold text-xs sm:text-sm text-slate-900 leading-tight truncate">
+                WebGIS <span className="hidden sm:inline">Tata Ruang &bull; </span><span className="text-blue-600 font-extrabold">Purworejo</span>
               </h1>
-              <span className="text-[10px] text-slate-500 font-medium">
+              <span className="hidden sm:block text-[10px] text-slate-500 font-medium truncate">
                 {showPolaRuang || mapTheme === 'pola_ruang'
                   ? 'Peta Pola Ruang & Administrasi'
                   : mapTheme === 'struktur_ruang'
@@ -2104,8 +2116,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         </div>
 
         {/* Right: Quick Status & Theme Pill */}
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">
+        <div className="flex items-center gap-2 shrink-0">
+          <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-blue-50 text-blue-700 border border-blue-200 text-xs font-semibold">
             <span className="w-2 h-2 rounded-full bg-blue-600 animate-pulse"></span>
             16 Kecamatan Terintegrasi
           </span>
@@ -2115,9 +2127,10 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               soundEffects.playClick();
               setActiveDrawer(activeDrawer === 'layer' ? null : 'layer');
             }}
-            className="px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs"
+            className="px-2.5 sm:px-3 py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer shadow-xs shrink-0"
           >
             <Sliders className="w-3.5 h-3.5 text-blue-400" />
+            <span className="sm:hidden">Layer</span>
             <span className="hidden sm:inline">Panel Layer</span>
           </button>
         </div>
@@ -2131,9 +2144,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         <div ref={mapContainerRef} className="w-full h-full absolute inset-0 z-10" />
 
         {/* -----------------------------------------------------------------------
-            A. TOP-CENTER FLOATING REGION BADGE (MATCHING REFERENCE IMAGE 1 & 2)
+            A. TOP-CENTER FLOATING REGION BADGE (HIDDEN ON PHONES TO PREVENT OVERLAP)
            ----------------------------------------------------------------------- */}
-        <div className="absolute top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
+        <div className="hidden sm:block absolute top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
           <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl px-6 py-2 shadow-lg flex flex-col items-center">
             <span className="font-black text-xs sm:text-sm tracking-wider uppercase text-slate-900 font-sans">
               KABUPATEN PURWOREJO
@@ -2147,7 +2160,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         {/* -----------------------------------------------------------------------
             A2. KOTAK PENCARIAN KOORDINAT DI MUKA PETA
            ----------------------------------------------------------------------- */}
-        <div className="absolute top-[76px] left-16 right-4 sm:right-auto sm:w-[320px] lg:top-4 lg:left-16 lg:w-[320px] z-20">
+        <div className="absolute top-3 left-3 right-3 sm:top-[76px] sm:left-16 sm:right-auto sm:w-[320px] lg:top-4 lg:left-16 lg:w-[290px] xl:w-[320px] z-20">
           <form
             onSubmit={handleSearchCoordinate}
             className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl p-1.5 shadow-lg flex items-center gap-1.5"
@@ -2164,7 +2177,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               }}
               placeholder="Cari koordinat (-7.7105, 110.0080)"
               aria-label="Cari berdasarkan koordinat"
-              className="flex-1 min-w-0 bg-transparent text-xs font-mono text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:outline-none py-1.5"
+              className="flex-1 min-w-0 bg-transparent text-sm sm:text-xs font-mono text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:outline-none py-1.5"
             />
             {coordQuery && (
               <button
@@ -2178,47 +2191,48 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   }
                 }}
                 aria-label="Bersihkan pencarian koordinat"
-                className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
+                className="p-1.5 sm:p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
             <button
               type="submit"
-              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-bold transition-colors cursor-pointer shrink-0 shadow-2xs"
+              className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[36px] sm:min-h-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 shadow-2xs"
             >
-              <Search className="w-3 h-3" />
+              <Search className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
               <span>Cari</span>
             </button>
           </form>
           {coordSearchError && (
-            <div className="mt-1.5 bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-700 text-[10.5px] font-medium px-3 py-1.5 rounded-xl shadow-sm flex items-center justify-between gap-2">
+            <div className="mt-1.5 bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-700 text-[11px] sm:text-[10.5px] font-medium px-3 py-1.5 rounded-xl shadow-sm flex items-center justify-between gap-2">
               <span>{coordSearchError}</span>
               <button
                 type="button"
                 onClick={() => setCoordSearchError(null)}
                 aria-label="Tutup peringatan koordinat"
-                className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0"
+                className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0 p-1"
               >
-                <X className="w-3 h-3" />
+                <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
               </button>
             </div>
           )}
         </div>
 
         {/* -----------------------------------------------------------------------
-            B. LEFT GIS FLOATING TOOLBARS (MATCHING REFERENCE IMAGE 1)
+            B. LEFT GIS FLOATING TOOLBARS (BELOW SEARCH BAR ON PHONES)
            ----------------------------------------------------------------------- */}
         {/* Top-Left Tool Group */}
-        <div className="absolute top-4 left-4 z-20 flex flex-col gap-1.5">
+        <div className="absolute top-[74px] left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-1.5">
           <div className="bg-white rounded-xl shadow-md border border-slate-200/80 p-1 flex flex-col gap-1">
             <button
               onClick={() => {
                 soundEffects.playClick();
                 mapInstanceRef.current?.zoomIn();
               }}
-              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
               title="Perbesar (Zoom In)"
+              aria-label="Perbesar Peta"
             >
               <Plus className="w-4 h-4" />
             </button>
@@ -2227,8 +2241,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 soundEffects.playClick();
                 mapInstanceRef.current?.zoomOut();
               }}
-              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
               title="Perkecil (Zoom Out)"
+              aria-label="Perkecil Peta"
             >
               <Minus className="w-4 h-4" />
             </button>
@@ -2240,15 +2255,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 soundEffects.playClick();
                 handleResetHome();
               }}
-              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
               title="Home (Fokus Seluruh Wilayah)"
+              aria-label="Fokus Seluruh Wilayah"
             >
               <Home className="w-4 h-4 text-blue-600" />
             </button>
             <button
               onClick={handleLocateUser}
-              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
               title="Lokasi Saya (GPS)"
+              aria-label="Lokasi Saya GPS"
             >
               <LocateFixed className="w-4 h-4" />
             </button>
@@ -2257,8 +2274,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 soundEffects.playClick();
                 handleResetHome();
               }}
-              className="w-8 h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
+              className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
               title="Reset Orientasi Peta"
+              aria-label="Reset Orientasi Peta"
             >
               <RotateCcw className="w-4 h-4" />
             </button>
@@ -2293,13 +2311,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         </div>
 
         {uploadError && (
-          <div className="absolute top-20 left-1/2 -translate-x-1/2 z-50 bg-rose-50 border border-rose-300 text-rose-900 px-4 py-2.5 rounded-xl shadow-lg flex items-center gap-3 text-xs font-semibold">
+          <div className="absolute top-[74px] sm:top-20 left-1/2 -translate-x-1/2 z-50 w-[calc(100%-24px)] sm:w-auto max-w-md bg-rose-50 border border-rose-300 text-rose-900 px-3.5 sm:px-4 py-2.5 rounded-xl shadow-lg flex items-center justify-between gap-3 text-xs font-semibold">
             <span>{uploadError}</span>
             <button
               type="button"
               onClick={() => setUploadError(null)}
               aria-label="Tutup pesan kesalahan unggah"
-              className="p-1 rounded hover:bg-rose-100 text-rose-700 cursor-pointer"
+              className="p-1 rounded hover:bg-rose-100 text-rose-700 cursor-pointer shrink-0"
             >
               <X className="w-3.5 h-3.5" />
             </button>
@@ -2307,23 +2325,23 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         )}
 
         {/* -----------------------------------------------------------------------
-            D. CENTER-BOTTOM FLOATING CAPSULE DOCK (MATCHING REFERENCE IMAGE 1 & 2)
+            D. CENTER-BOTTOM FLOATING CAPSULE DOCK (RESPONSIVE GRID ON PHONES)
            ----------------------------------------------------------------------- */}
-        <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20">
-          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-full px-2 py-1.5 shadow-xl flex items-center gap-1.5 sm:gap-2">
+        <div className="absolute bottom-3 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-5 z-20 pb-safe">
+          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl sm:rounded-full px-1.5 sm:px-2 py-1.5 shadow-xl grid grid-cols-4 sm:flex items-center gap-1 sm:gap-2">
             {/* 1. Basemap */}
             <button
               onClick={() => {
                 soundEffects.playClick();
                 setActiveDrawer(activeDrawer === 'basemap' ? null : 'basemap');
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              className={`px-1 sm:px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-full text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
                 activeDrawer === 'basemap'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <Layers className="w-3.5 h-3.5" />
+              <Layers className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Basemap</span>
             </button>
 
@@ -2333,13 +2351,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 soundEffects.playClick();
                 setActiveDrawer(activeDrawer === 'legenda' ? null : 'legenda');
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              className={`px-1 sm:px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-full text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
                 activeDrawer === 'legenda'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <BookOpen className="w-3.5 h-3.5" />
+              <BookOpen className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Legenda</span>
             </button>
 
@@ -2349,13 +2367,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 soundEffects.playClick();
                 setActiveDrawer(activeDrawer === 'layer' ? null : 'layer');
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              className={`px-1 sm:px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-full text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
                 activeDrawer === 'layer'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <FolderTree className="w-3.5 h-3.5" />
+              <FolderTree className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Layer</span>
             </button>
 
@@ -2365,13 +2383,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 soundEffects.playClick();
                 setActiveDrawer(activeDrawer === 'tematik' ? null : 'tematik');
               }}
-              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold flex items-center gap-1.5 transition-all cursor-pointer ${
+              className={`px-1 sm:px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-full text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
                 activeDrawer === 'tematik'
                   ? 'bg-blue-600 text-white shadow-xs'
                   : 'text-slate-700 hover:bg-slate-100'
               }`}
             >
-              <MapIcon className="w-3.5 h-3.5" />
+              <MapIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Tematik</span>
             </button>
           </nav>
@@ -2399,9 +2417,14 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             Berdasarkan PERDA Kabupaten Purworejo No. 10 Tahun 2021
            ----------------------------------------------------------------------- */}
         {selectedItr && (
-          <aside className="fixed sm:absolute top-14 sm:top-16 bottom-3 right-0 sm:right-4 md:right-6 w-full sm:w-[410px] md:w-[450px] z-40 max-h-[calc(100vh-76px)] flex flex-col bg-white/98 backdrop-blur-xl border border-slate-300 rounded-none sm:rounded-3xl shadow-2xl overflow-hidden font-sans animate-in fade-in slide-in-from-right duration-250 select-text">
+          <aside className="fixed sm:absolute inset-x-0 bottom-0 sm:inset-x-auto sm:top-16 sm:bottom-3 sm:right-4 md:right-6 w-full sm:w-[410px] md:w-[450px] z-40 max-h-[82dvh] sm:max-h-[calc(100dvh-76px)] flex flex-col bg-white/98 backdrop-blur-xl border-t sm:border border-slate-300 rounded-t-3xl sm:rounded-3xl shadow-2xl overflow-hidden font-sans animate-in fade-in slide-in-from-bottom sm:slide-in-from-right duration-250 select-text pb-safe">
+            {/* Mobile Sheet Handle */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-white/95 shrink-0" aria-hidden="true">
+              <div className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
+
             {/* 1. STICKY HEADER DENGAN TOMBOL TUTUP (X) */}
-            <div className="p-4 sm:p-4.5 border-b border-slate-200 bg-white/95 backdrop-blur-md flex items-start justify-between gap-3 shrink-0">
+            <div className="px-4 py-3 sm:p-4.5 border-b border-slate-200 bg-white/95 backdrop-blur-md flex items-start justify-between gap-3 shrink-0">
               <div className="min-w-0">
                 <div className="flex items-center gap-2 mb-1 flex-wrap">
                   <span className="px-2 py-0.5 rounded-md text-[10px] font-black uppercase tracking-wider bg-blue-100 text-blue-800 border border-blue-200">
@@ -2424,7 +2447,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 }}
                 title="Tutup (X)"
                 aria-label="Tutup Panel Informasi"
-                className="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-2xs"
+                className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 hover:text-slate-900 flex items-center justify-center transition-all cursor-pointer shrink-0 shadow-2xs"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -2715,7 +2738,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               )}
 
               {/* TOMBOL AKSI CEPAT */}
-              <div className="pt-2 flex items-center gap-2">
+              <div className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                 <button
                   onClick={() => {
                     soundEffects.playClick();
@@ -2725,7 +2748,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                       selectedItr.polygonProps?.NAMOBJ || selectedItr.zoneName
                     );
                   }}
-                  className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
+                  className="w-full sm:flex-1 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                 >
                   <span>Simulasi Intensitas Bangunan</span>
                   <ChevronRight className="w-4 h-4" />
@@ -2735,7 +2758,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                     soundEffects.playClick();
                     setIsPrintModalOpen(true);
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center gap-1.5 transition-all cursor-pointer border border-slate-200"
+                  className="w-full sm:w-auto px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer border border-slate-200"
                 >
                   <Printer className="w-4 h-4 text-blue-600" />
                   <span>Cetak ITR</span>
@@ -2749,12 +2772,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         )}
 
         {/* -----------------------------------------------------------------------
-            G. RIGHT DRAWER PANEL (MATCHING REFERENCE IMAGE 2)
+            G. RIGHT DRAWER PANEL (BOTTOM SHEET ON PHONES, RIGHT PANEL ON DESKTOP)
            ----------------------------------------------------------------------- */}
         {activeDrawer && (
-          <aside className="absolute top-0 right-0 bottom-0 w-full sm:w-[380px] md:w-[420px] bg-white border-l border-slate-200 shadow-2xl z-30 flex flex-col font-sans animate-in slide-in-from-right duration-200">
-            {/* Drawer Header (Exact Match Image 2: "Layer" + Close Button) */}
-            <div className="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-white">
+          <aside className="fixed sm:absolute inset-x-0 bottom-0 sm:inset-x-auto sm:top-0 sm:right-0 sm:bottom-0 w-full sm:w-[380px] md:w-[420px] max-h-[72dvh] sm:max-h-none bg-white border-t sm:border-t-0 sm:border-l border-slate-200 rounded-t-3xl sm:rounded-none shadow-2xl z-30 flex flex-col font-sans animate-in slide-in-from-bottom sm:slide-in-from-right duration-200 overflow-hidden pb-safe">
+            {/* Mobile Drag Handle */}
+            <div className="sm:hidden pt-2.5 pb-1 flex justify-center bg-white shrink-0" aria-hidden="true">
+              <div className="w-10 h-1 rounded-full bg-slate-300" />
+            </div>
+
+            {/* Drawer Header */}
+            <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
               <h2 className="font-extrabold text-base text-slate-900 capitalize">
                 {activeDrawer === 'layer'
                   ? 'Layer'
@@ -2769,7 +2797,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   soundEffects.playClick();
                   setActiveDrawer(null);
                 }}
-                className="w-8 h-8 rounded-full hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
+                className="w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-100 sm:bg-transparent hover:bg-slate-100 text-slate-500 hover:text-slate-800 flex items-center justify-center cursor-pointer transition-colors"
                 title="Tutup Panel"
                 aria-label="Tutup Panel"
               >
@@ -3114,18 +3142,41 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                     <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2 px-1">
                       PERIZINAN & LAYANAN SPASIAL
                     </span>
-                    <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
+                    <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between gap-2">
                       <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
                         <input
                           type="checkbox"
                           checked={showIzinOnline}
                           onChange={(e) => setShowIzinOnline(e.target.checked)}
-                          className="w-4 h-4 rounded text-emerald-600"
+                          className="w-4 h-4 rounded text-emerald-600 shrink-0"
                         />
                         <span>Pengecekan ITR & KKPR Mandiri</span>
                       </label>
-                      <span className="text-[10px] text-slate-500 font-mono">Real-time</span>
+                      <span className="text-[10px] text-slate-500 font-mono shrink-0">Real-time</span>
                     </div>
+
+                    {/* Akses Upload Spasial khusus tampilan ponsel */}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEffects.playClick();
+                        setUploadError(null);
+                        setIsUploadModalOpen(true);
+                      }}
+                      className="sm:hidden mt-3 w-full bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-2xl p-3 flex items-center gap-3 cursor-pointer transition-colors text-left"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                        <UploadCloud className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold text-slate-900 truncate">
+                          {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Upload Data Spasial (GeoJSON)'}
+                        </div>
+                        <div className="text-[10px] text-slate-600 font-mono">
+                          GeoJSON &bull; JSON WGS84
+                        </div>
+                      </div>
+                    </button>
                   </div>
                 </div>
               )}
@@ -4274,18 +4325,18 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           3. UPLOAD SPASIAL MODAL (SHP / KML / GEOJSON)
          ========================================================================= */}
       {isUploadModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-150">
-          <div className="bg-white rounded-3xl p-6 max-w-md w-full shadow-2xl relative border border-slate-200 text-slate-900">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-sm overflow-y-auto animate-in fade-in duration-150">
+          <div className="bg-white rounded-2xl sm:rounded-3xl p-5 sm:p-6 max-w-md w-full shadow-2xl relative my-auto border border-slate-200 text-slate-900">
             <button
               onClick={() => setIsUploadModalOpen(false)}
               aria-label="Tutup modal unggah spasial"
-              className="absolute top-4 right-4 w-8 h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 cursor-pointer"
+              className="absolute top-3.5 right-3.5 sm:top-4 sm:right-4 w-10 h-10 sm:w-8 sm:h-8 rounded-full hover:bg-slate-100 flex items-center justify-center text-slate-500 hover:text-slate-900 cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center">
+            <div className="flex items-center gap-3 mb-4 pr-8">
+              <div className="w-10 h-10 rounded-2xl bg-blue-50 text-blue-600 flex items-center justify-center shrink-0">
                 <UploadCloud className="w-5 h-5" />
               </div>
               <div>
@@ -4317,27 +4368,27 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           4. PRINT OFFICIAL ITR SHEET MODAL
          ========================================================================= */}
       {isPrintModalOpen && selectedItr && !selectedItr.isOutsideBoneBolango && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-md overflow-y-auto">
-          <div className="bg-white text-slate-900 max-w-xl w-full rounded-3xl p-6 sm:p-8 shadow-2xl relative my-6 animate-in fade-in zoom-in-95 duration-150 font-sans border border-slate-200">
+        <div className="fixed inset-0 z-50 flex items-start sm:items-center justify-center p-3 sm:p-4 bg-black/70 backdrop-blur-md overflow-y-auto">
+          <div className="bg-white text-slate-900 max-w-xl w-full rounded-2xl sm:rounded-3xl p-4 sm:p-8 shadow-2xl relative my-auto animate-in fade-in zoom-in-95 duration-150 font-sans border border-slate-200">
             <button
               onClick={() => setIsPrintModalOpen(false)}
               aria-label="Tutup lembar cetak ITR"
-              className="absolute top-5 right-5 w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
+              className="absolute top-3.5 right-3.5 sm:top-5 sm:right-5 w-10 h-10 sm:w-8 sm:h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
 
-            <div className="pb-3 border-b-2 border-slate-900 mb-4 flex items-center justify-center gap-3">
+            <div className="pb-3 border-b-2 border-slate-900 mb-4 flex items-center justify-center gap-2.5 sm:gap-3 pr-8 sm:pr-0">
               <img
                 src="/assets/aistudio/Logo_Kabupaten_Purworejo_75094340.png"
                 alt="Lambang Kabupaten Purworejo"
-                className="w-11 h-11 object-contain shrink-0"
+                className="w-9 h-9 sm:w-11 sm:h-11 object-contain shrink-0"
               />
               <div className="text-center">
-                <h3 className="font-black text-sm uppercase tracking-tight text-slate-900">
+                <h3 className="font-black text-xs sm:text-sm uppercase tracking-tight text-slate-900">
                   PEMERINTAH KABUPATEN PURWOREJO
                 </h3>
-                <h4 className="font-bold text-xs uppercase text-slate-700">
+                <h4 className="font-bold text-[11px] sm:text-xs uppercase text-slate-700">
                   DINAS PEKERJAAN UMUM DAN PENATAAN RUANG
                 </h4>
                 <p className="text-[10px] text-slate-500 font-sans mt-0.5">
@@ -4406,16 +4457,16 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               </div>
             </div>
 
-            <div className="mt-5 flex items-center justify-end gap-2 pt-3 border-t border-slate-200">
+            <div className="mt-5 flex flex-col-reverse sm:flex-row sm:items-center sm:justify-end gap-2 pt-3 border-t border-slate-200">
               <button
                 onClick={() => setIsPrintModalOpen(false)}
-                className="px-3.5 py-2 rounded-xl text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer"
+                className="w-full sm:w-auto px-3.5 py-2 min-h-[42px] sm:min-h-0 rounded-xl text-slate-600 hover:bg-slate-100 text-xs font-semibold cursor-pointer flex items-center justify-center"
               >
                 Tutup
               </button>
               <button
                 onClick={() => window.print()}
-                className="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-sm"
+                className="w-full sm:w-auto px-4 py-2 min-h-[42px] sm:min-h-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer shadow-sm"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Cetak Lembar ITR</span>
@@ -4432,13 +4483,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         const itbxConfig = getRdtrItbxConfig(selectedItr.sourceLayer);
         if (!itbxConfig) return null;
         return (
-          <div className="fixed inset-0 z-50 w-screen h-screen bg-white text-slate-900 flex flex-col overflow-hidden font-sans">
-            <div className="px-4 sm:px-6 py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-4 shrink-0">
+          <div className="fixed inset-0 z-50 w-full h-[100dvh] bg-white text-slate-900 flex flex-col overflow-hidden font-sans">
+            <div className="px-3 sm:px-6 py-2.5 sm:py-3 border-b border-slate-200 bg-slate-50 flex items-center justify-between gap-3 sm:gap-4 shrink-0">
               <div className="min-w-0">
-                <h3 className="font-bold text-sm sm:text-base text-slate-900 truncate">
+                <h3 className="font-bold text-xs sm:text-base text-slate-900 truncate">
                   {itbxConfig.title}
                 </h3>
-                <p className="text-[11px] text-slate-500 truncate">
+                <p className="text-[10.5px] sm:text-[11px] text-slate-500 truncate">
                   Zona [{selectedItr.aturan?.kodeZona || selectedItr.zoneCode}] {selectedItr.aturan?.namaKawasan || selectedItr.zoneName} · {itbxConfig.subtitle}
                 </p>
               </div>
@@ -4449,7 +4500,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   setIsItbxModalOpen(false);
                 }}
                 aria-label="Tutup ketentuan ITBX"
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-200/80 hover:bg-slate-300 text-slate-800 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] sm:min-h-0 rounded-lg bg-slate-200/80 hover:bg-slate-300 text-slate-800 text-xs font-semibold cursor-pointer shrink-0 transition-colors"
               >
                 <X className="w-4 h-4" />
                 <span>Tutup</span>

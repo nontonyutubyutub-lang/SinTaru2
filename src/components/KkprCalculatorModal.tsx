@@ -161,19 +161,19 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-[100] flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
-      <div className="bg-[#0b0e18] border border-white/20 rounded-3xl max-w-4xl w-full max-h-[92vh] overflow-y-auto p-6 sm:p-8 shadow-[0_0_50px_rgba(0,0,0,0.9)] relative animate-in fade-in zoom-in-95 duration-200">
+    <div className="fixed inset-0 z-[100] flex items-start sm:items-center justify-center p-2.5 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
+      <div className="bg-[#0b0e18] border border-white/20 rounded-2xl sm:rounded-3xl max-w-4xl w-full max-h-[92dvh] overflow-y-auto p-4 sm:p-8 shadow-[0_0_50px_rgba(0,0,0,0.9)] relative animate-in fade-in zoom-in-95 duration-200 my-auto">
         {/* Modal Header */}
-        <div className="flex items-center justify-between pb-5 border-b border-white/10 mb-6">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#38ef7d]/20 border border-[#38ef7d] flex items-center justify-center text-[#38ef7d]">
+        <div className="flex items-start sm:items-center justify-between gap-3 pb-4 sm:pb-5 border-b border-white/10 mb-5 sm:mb-6">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div className="w-10 h-10 rounded-xl bg-[#38ef7d]/20 border border-[#38ef7d] flex items-center justify-center text-[#38ef7d] shrink-0">
               <Calculator className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-syne font-bold text-lg sm:text-xl text-white">
+            <div className="min-w-0">
+              <h3 className="font-syne font-bold text-base sm:text-xl text-white leading-snug">
                 Kalkulator Intensitas Bangunan
               </h3>
-              <p className="font-mono text-xs text-white/50">
+              <p className="font-mono text-[11px] sm:text-xs text-white/50 leading-snug mt-0.5">
                 Simulasi Kepatuhan Intensitas Tata Ruang Berbasis RTRW & RDTR Kabupaten Purworejo
               </p>
             </div>
@@ -185,14 +185,14 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               onClose();
             }}
             aria-label="Tutup kalkulator intensitas bangunan"
-            className="w-9 h-9 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-colors cursor-pointer"
+            className="w-10 h-10 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-colors cursor-pointer shrink-0"
           >
             <X className="w-5 h-5" />
           </button>
         </div>
 
         {/* Modal Form Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">
           {/* Left Form: Parameter Inputs */}
           <div className="lg:col-span-6 space-y-4 font-mono text-xs">
             <div>
@@ -203,7 +203,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                 id="kkpr-plan-select"
                 value={selectedPlan}
                 onChange={(e) => handlePlanChange(e.target.value as SpatialPlanType)}
-                className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#38ef7d] transition-colors"
+                className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 min-h-[44px] text-sm sm:text-xs text-white focus:outline-none focus:border-[#38ef7d] transition-colors"
               >
                 {SPATIAL_PLAN_OPTIONS.map((plan) => (
                   <option key={plan.id} value={plan.id}>
@@ -224,7 +224,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                   soundEffects.playClick();
                   setSelectedZoneId(e.target.value);
                 }}
-                className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#38ef7d] transition-colors"
+                className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 min-h-[44px] text-sm sm:text-xs text-white focus:outline-none focus:border-[#38ef7d] transition-colors"
               >
                 {zoneOptions.map((opt) => (
                   <option key={opt.id} value={opt.id}>
@@ -234,7 +234,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               </select>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="calc-land-area" className="block text-white/60 mb-1">
                   Luas Lahan (m²)
@@ -245,7 +245,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                   min={1}
                   value={landAreaM2}
                   onChange={(e) => setLandAreaM2(Math.max(1, Number(e.target.value) || 0))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
+                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 min-h-[44px] text-sm sm:text-xs text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
               <div>
@@ -258,12 +258,12 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                   min={0}
                   value={footprintM2}
                   onChange={(e) => setFootprintM2(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
+                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 min-h-[44px] text-sm sm:text-xs text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label htmlFor="calc-floors" className="block text-white/60 mb-1">
                   Jumlah Lantai Bangunan
@@ -274,7 +274,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                   min={1}
                   value={buildingFloors}
                   onChange={(e) => setBuildingFloors(Math.max(1, Number(e.target.value) || 1))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
+                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 min-h-[44px] text-sm sm:text-xs text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
               <div>
@@ -287,12 +287,12 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                   min={0}
                   value={greenSpaceM2}
                   onChange={(e) => setGreenSpaceM2(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
+                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 min-h-[44px] text-sm sm:text-xs text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
             </div>
 
-            <div className="p-3 bg-white/5 border border-white/10 rounded-xl text-[11px] text-white/60">
+            <div className="p-3 bg-white/5 border border-white/10 rounded-xl text-[11px] text-white/60 leading-relaxed">
               <span className="text-[#38ef7d] font-bold block mb-1">Pedoman Zonasi Terpilih:</span>
               <span>
                 KDB Maks: {currentZone.kdbDisplay} · KLB Maks: {currentZone.klbDisplay} · KDH Min:{' '}
@@ -307,9 +307,9 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
           </div>
 
           {/* Right Panel: Live Assessment & Verification Output */}
-          <div className="lg:col-span-6 flex flex-col justify-between bg-black/60 border border-white/15 rounded-2xl p-5 font-mono">
+          <div className="lg:col-span-6 flex flex-col justify-between bg-black/60 border border-white/15 rounded-2xl p-4 sm:p-5 font-mono">
             <div>
-              <div className="flex items-center justify-between pb-3 border-b border-white/10 mb-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-white/10 mb-4">
                 <span className="text-xs uppercase text-white/50 tracking-wider">
                   Hasil Uji Intensitas Ruang
                 </span>
@@ -332,8 +332,8 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               {/* Intensity Parameter Checklist */}
               <div className="space-y-3 mb-6">
                 {/* KDB */}
-                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs">
-                  <div>
+                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
                     <span className="text-white/60 block text-[10px]">
                       KDB (Koefisien Dasar Bangunan)
                     </span>
@@ -344,7 +344,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                     </span>
                   </div>
                   <span
-                    className={`font-bold ${
+                    className={`font-bold shrink-0 ${
                       result.isTd || !result.kdbStatus ? 'text-rose-400' : 'text-[#38ef7d]'
                     }`}
                   >
@@ -353,8 +353,8 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                 </div>
 
                 {/* KLB */}
-                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs gap-2">
-                  <div>
+                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
                     <span className="text-white/60 block text-[10px]">
                       KLB (Koefisien Lantai Bangunan)
                     </span>
@@ -377,8 +377,8 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                 </div>
 
                 {/* KDH */}
-                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs">
-                  <div>
+                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between gap-2 text-xs">
+                  <div className="min-w-0">
                     <span className="text-white/60 block text-[10px]">
                       KDH (Koefisien Dasar Hijau)
                     </span>
@@ -389,7 +389,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                     </span>
                   </div>
                   <span
-                    className={`font-bold ${
+                    className={`font-bold shrink-0 ${
                       result.isTd
                         ? 'text-rose-400'
                         : result.kdhStatus
@@ -406,7 +406,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               <div className="space-y-2 mb-4 text-[11px]">
                 <span className="text-white/40 uppercase block">Catatan Rekomendasi Spasial:</span>
                 {result.notes.map((note, i) => (
-                  <p key={i} className="text-white/80 bg-white/5 p-2 rounded-lg border border-white/5">
+                  <p key={i} className="text-white/80 bg-white/5 p-2.5 rounded-lg border border-white/5 leading-relaxed">
                     • {note}
                   </p>
                 ))}
@@ -418,7 +418,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               <button
                 type="button"
                 onClick={handlePrint}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs transition-colors cursor-pointer"
+                className="w-full sm:w-auto flex items-center justify-center gap-1.5 px-4 py-2.5 min-h-[44px] sm:min-h-0 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs transition-colors cursor-pointer"
               >
                 <Printer className="w-3.5 h-3.5" />
                 <span>Cetak Lembar Kajian</span>
