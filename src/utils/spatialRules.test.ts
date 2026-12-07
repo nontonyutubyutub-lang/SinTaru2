@@ -7,8 +7,14 @@ import {
   getKecamatanColor,
   classifyPolaRuangFeature,
   calculateKkprFeasibility,
+  calculateIntensitasBangunan,
   toDMS
 } from './spatialRules';
+import {
+  getIntensityOptionsForPlan,
+  inferSpatialPlanFromSourceLayer,
+  findMatchingIntensityOption
+} from './rdtrIntensitas';
 import { KECAMATAN_BONE_BOLANGO } from '../data/boneBolangoKecamatan';
 import { SPATIAL_ZONES } from '../data/zoningData';
 
@@ -160,3 +166,91 @@ test('toDMS formats Purworejo southern coordinates correctly', () => {
   assert.match(latStr, /^7°\d+'\d+"S$/);
   assert.match(lngStr, /^110°\d+'\d+"E$/);
 });
+
+test('calculateIntensitasBangunan computes KLB as (footprint * floors) / landArea and handles TD zones', () => {
+  const pwjOptions = getIntensityOptionsForPlan('rdtr_pwj_kta');
+  const perumahanTinggi = pwjOptions.find((o) => o.name === 'Perumahan Kepadatan Tinggi')!;
+  assert.equal(perumahanTinggi.kdbMax, 80);
+  assert.equal(perumahanTinggi.klbMax, 1.6);
+  assert.equal(perumahanTinggi.kdhMin, 20);
+
+  // KLB = (500 * 3) / 1000 = 1.5 <= 1.6 (SESUAI)
+  const ok = calculateIntensitasBangunan({
+    planName: 'RDTR Perkotaan Purworejo-Kutoarjo',
+    zoneLabel: perumahanTinggi.label,
+    kdbMax: perumahanTinggi.kdbMax,
+    klbMax: perumahanTinggi.klbMax,
+    kdhMin: perumahanTinggi.kdhMin,
+    kdbDisplay: perumahanTinggi.kdbDisplay,
+    klbDisplay: perumahanTinggi.klbDisplay,
+    kdhDisplay: perumahanTinggi.kdhDisplay,
+    isTd: perumahanTinggi.isTd,
+    landAreaM2: 1000,
+    footprintM2: 500,
+    buildingFloors: 3,
+    greenSpaceM2: 250
+  });
+  assert.equal(ok.klbAchieved, 1.5);
+  assert.equal(ok.totalFloorAreaM2, 1500);
+  assert.equal(ok.kdbAchieved, 50);
+  assert.equal(ok.kdhAchieved, 25);
+  assert.equal(ok.status, 'SESUAI');
+
+  // KLB = (500 * 4) / 1000 = 2.0 > 1.6 (TIDAK_SESUAI)
+  const overKlb = calculateIntensitasBangunan({
+    planName: 'RDTR Perkotaan Purworejo-Kutoarjo',
+    zoneLabel: perumahanTinggi.label,
+    kdbMax: perumahanTinggi.kdbMax,
+    klbMax: perumahanTinggi.klbMax,
+    kdhMin: perumahanTinggi.kdhMin,
+    kdbDisplay: perumahanTinggi.kdbDisplay,
+    klbDisplay: perumahanTinggi.klbDisplay,
+    kdhDisplay: perumahanTinggi.kdhDisplay,
+    isTd: perumahanTinggi.isTd,
+    landAreaM2: 1000,
+    footprintM2: 500,
+    buildingFloors: 4,
+    greenSpaceM2: 250
+  });
+  assert.equal(overKlb.klbAchieved, 2);
+  assert.equal(overKlb.klbStatus, false);
+  assert.equal(overKlb.status, 'TIDAK_SESUAI');
+
+  // TD zone (Tanaman Pangan LP2B)
+  const lp2b = pwjOptions.find((o) => o.name === 'Tanaman Pangan LP2B')!;
+  assert.equal(lp2b.isTd, true);
+  const tdRes = calculateIntensitasBangunan({
+    planName: 'RDTR Perkotaan Purworejo-Kutoarjo',
+    zoneLabel: lp2b.label,
+    kdbMax: lp2b.kdbMax,
+    klbMax: lp2b.klbMax,
+    kdhMin: lp2b.kdhMin,
+    kdbDisplay: lp2b.kdbDisplay,
+    klbDisplay: lp2b.klbDisplay,
+    kdhDisplay: lp2b.kdhDisplay,
+    isTd: lp2b.isTd,
+    landAreaM2: 1000,
+    footprintM2: 100,
+    buildingFloors: 1,
+    greenSpaceM2: 900
+  });
+  assert.equal(tdRes.isTd, true);
+  assert.equal(tdRes.status, 'TIDAK_SESUAI');
+});
+
+test('spatial plan inference and option matching works across RTRW, RDTR PWJ-KTA, and RDTR YIA', () => {
+  assert.equal(inferSpatialPlanFromSourceLayer('Rencana Tata Ruang Wilayah Kab. Purworejo'), 'rtrw');
+  assert.equal(inferSpatialPlanFromSourceLayer('RDTR Perkotaan Purworejo-Kutoarjo'), 'rdtr_pwj_kta');
+  assert.equal(inferSpatialPlanFromSourceLayer('RDTR Perbatasan Sekitar YIA'), 'rdtr_yia');
+
+  const rtrwOpts = getIntensityOptionsForPlan('rtrw');
+  assert.ok(rtrwOpts.some((o) => o.id === 'PK' && o.kdbMax === 70 && o.klbMax === 4.5 && o.kdhMin === 30));
+
+  const yiaOpts = getIntensityOptionsForPlan('rdtr_yia');
+  const matchedYia = findMatchingIntensityOption('rdtr_yia', yiaOpts, 'W', 'Pariwisata');
+  assert.equal(matchedYia.name, 'Pariwisata Darat');
+  assert.equal(matchedYia.kdbMax, 70);
+  assert.equal(matchedYia.klbMax, 2.1);
+  assert.equal(matchedYia.kdhMin, 20);
+});
+

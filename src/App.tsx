@@ -21,6 +21,8 @@ export default function App() {
   const [selectedZone, setSelectedZone] = useState<SpatialZone | null>(null);
   const [isKkprOpen, setIsKkprOpen] = useState(false);
   const [prefillKkprZoneCode, setPrefillKkprZoneCode] = useState<string | undefined>(undefined);
+  const [prefillKkprSourceLayer, setPrefillKkprSourceLayer] = useState<string | undefined>(undefined);
+  const [prefillKkprSubZoneName, setPrefillKkprSubZoneName] = useState<string | undefined>(undefined);
   const [prefillKkprParcel, setPrefillKkprParcel] = useState<ParcelInfo | null>(null);
 
   useEffect(() => {
@@ -50,12 +52,20 @@ export default function App() {
   const handleOpenKkprGeneral = () => {
     setPrefillKkprParcel(null);
     setPrefillKkprZoneCode(undefined);
+    setPrefillKkprSourceLayer(undefined);
+    setPrefillKkprSubZoneName(undefined);
     setIsKkprOpen(true);
   };
 
-  const handleOpenKkprForZone = (zoneCode: string) => {
+  const handleOpenKkprForZone = (
+    zoneCode: string,
+    sourceLayer?: string,
+    subZoneName?: string
+  ) => {
     setPrefillKkprParcel(null);
     setPrefillKkprZoneCode(zoneCode);
+    setPrefillKkprSourceLayer(sourceLayer);
+    setPrefillKkprSubZoneName(subZoneName);
     setIsKkprOpen(true);
   };
 
@@ -64,9 +74,9 @@ export default function App() {
       <div className="min-h-screen bg-[#24082C] text-white font-onest selection:bg-[#15803D] selection:text-white overflow-x-hidden">
         <CekItrPage
           onBackToHome={handleBackToHome}
-          onOpenKkprCalc={(zoneCode) => {
-            if (zoneCode) {
-              handleOpenKkprForZone(zoneCode);
+          onOpenKkprCalc={(zoneCode, sourceLayer, subZoneName) => {
+            if (zoneCode || subZoneName) {
+              handleOpenKkprForZone(zoneCode || '', sourceLayer, subZoneName);
             } else {
               handleOpenKkprGeneral();
             }
@@ -78,6 +88,8 @@ export default function App() {
           onClose={() => setIsKkprOpen(false)}
           prefillParcel={prefillKkprParcel}
           prefillZoneCode={prefillKkprZoneCode}
+          prefillSourceLayer={prefillKkprSourceLayer}
+          prefillSubZoneName={prefillKkprSubZoneName}
         />
       </div>
     );
@@ -130,6 +142,8 @@ export default function App() {
         onClose={() => setIsKkprOpen(false)}
         prefillParcel={prefillKkprParcel}
         prefillZoneCode={prefillKkprZoneCode}
+        prefillSourceLayer={prefillKkprSourceLayer}
+        prefillSubZoneName={prefillKkprSubZoneName}
       />
     </div>
   );

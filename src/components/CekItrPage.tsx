@@ -76,7 +76,7 @@ import {
 
 interface CekItrPageProps {
   onBackToHome: () => void;
-  onOpenKkprCalc: (zoneCode?: string) => void;
+  onOpenKkprCalc: (zoneCode?: string, sourceLayer?: string, subZoneName?: string) => void;
 }
 
 export type DrawerTab = 'basemap' | 'legenda' | 'layer' | 'tematik';
@@ -2719,7 +2719,11 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 <button
                   onClick={() => {
                     soundEffects.playClick();
-                    onOpenKkprCalc(selectedItr.aturan?.kodeZona || selectedItr.zoneCode);
+                    onOpenKkprCalc(
+                      selectedItr.aturan?.kodeZona || selectedItr.zoneCode,
+                      selectedItr.sourceLayer,
+                      selectedItr.polygonProps?.NAMOBJ || selectedItr.zoneName
+                    );
                   }}
                   className="flex-1 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition-all cursor-pointer"
                 >

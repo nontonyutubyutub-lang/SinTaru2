@@ -1,8 +1,38 @@
+import { aturanZonasi } from './spatialRules';
+
 export interface RdtrIntensitasRow {
   subZona: string;
   kdb: string;
   klb: string;
   kdh: string;
+}
+
+export type SpatialPlanType = 'rtrw' | 'rdtr_pwj_kta' | 'rdtr_yia';
+
+export interface SpatialPlanOption {
+  id: SpatialPlanType;
+  label: string;
+}
+
+export const SPATIAL_PLAN_OPTIONS: SpatialPlanOption[] = [
+  { id: 'rtrw', label: 'Rencana Tata Ruang Wilayah Kab. Purworejo' },
+  { id: 'rdtr_pwj_kta', label: 'RDTR Perkotaan Purworejo-Kutoarjo' },
+  { id: 'rdtr_yia', label: 'RDTR Perbatasan Sekitar YIA' },
+];
+
+export interface IntensityZoneOption {
+  id: string;
+  code?: string;
+  name: string;
+  label: string;
+  kdbMax: number;
+  klbMax: number;
+  kdhMin: number;
+  kdbDisplay: string;
+  klbDisplay: string;
+  kdhDisplay: string;
+  isTd: boolean;
+  note?: string;
 }
 
 export interface ResolvedIntensitas {
@@ -209,3 +239,149 @@ export const resolveRdtrIntensitas = (
     note: isTd ? 'TD = Tidak Diizinkan / Tidak Ditentukan' : undefined,
   };
 };
+
+export const RTRW_SIMULATION_ZONE_CODES = [
+  'PK',
+  'PD',
+  'P-1',
+  'P-2',
+  'KR',
+  'P-3',
+  'P-4',
+  'IK-2',
+  'KPI',
+  'W',
+  'KHP',
+  'MN',
+  'PTL',
+  'HK',
+  'HL',
+  'SP',
+  'SPS',
+  'EM',
+  'BA',
+  'SS',
+  'DW',
+  'LGE-4',
+  'CB',
+] as const;
+
+const rdtrRowToIntensityOption = (row: RdtrIntensitasRow): IntensityZoneOption => {
+  const isTd =
+    row.kdb.toUpperCase() === 'TD' ||
+    row.klb.toUpperCase() === 'TD' ||
+    row.kdh.toUpperCase() === 'TD';
+
+  return {
+    id: row.subZona,
+    name: row.subZona,
+    label: row.subZona,
+    kdbMax: parseNumericValue(row.kdb, 0),
+    klbMax: parseNumericValue(row.klb, 0),
+    kdhMin: parseNumericValue(row.kdh, 100),
+    kdbDisplay: row.kdb,
+    klbDisplay: row.klb,
+    kdhDisplay: row.kdh,
+    isTd,
+    note: isTd ? 'TD = Tidak Diizinkan' : undefined,
+  };
+};
+
+export const getIntensityOptionsForPlan = (
+  planType: SpatialPlanType,
+  pwjRows: RdtrIntensitasRow[] = INTENSITAS_PWJ_KTA_FALLBACK,
+  borderRows: RdtrIntensitasRow[] = INTENSITAS_BORDER_YIA_FALLBACK
+): IntensityZoneOption[] => {
+  if (planType === 'rtrw') {
+    return RTRW_SIMULATION_ZONE_CODES.map((code) => {
+      const item = aturanZonasi[code];
+      const kdbMax = item?.intensitasBangunan?.kdbMax ?? 0;
+      const klbMax = item?.intensitasBangunan?.klbMax ?? 0;
+      const kdhMin = item?.intensitasBangunan?.kdhMin ?? 100;
+      return {
+        id: item.kodeZona,
+        code: item.kodeZona,
+        name: item.namaKawasan,
+        label: `${item.kodeZona} — ${item.namaKawasan}`,
+        kdbMax,
+        klbMax,
+        kdhMin,
+        kdbDisplay: `${kdbMax}%`,
+        klbDisplay: `${klbMax}`,
+        kdhDisplay: `${kdhMin}%`,
+        isTd: false,
+      };
+    });
+  }
+
+  const rows =
+    planType === 'rdtr_yia'
+      ? borderRows.length > 0
+        ? borderRows
+        : INTENSITAS_BORDER_YIA_FALLBACK
+      : pwjRows.length > 0
+      ? pwjRows
+      : INTENSITAS_PWJ_KTA_FALLBACK;
+
+  return rows.map(rdtrRowToIntensityOption);
+};
+
+export const inferSpatialPlanFromSourceLayer = (sourceLayer?: string): SpatialPlanType => {
+  const lower = (sourceLayer || '').toLowerCase();
+  if (!lower.includes('rdtr')) return 'rtrw';
+  if (lower.includes('yia') || lower.includes('perbatasan') || lower.includes('border')) {
+    return 'rdtr_yia';
+  }
+  return 'rdtr_pwj_kta';
+};
+
+export const findMatchingIntensityOption = (
+  planType: SpatialPlanType,
+  options: IntensityZoneOption[],
+  zoneCode?: string,
+  subZoneName?: string
+): IntensityZoneOption => {
+  if (planType === 'rtrw') {
+    const rawCode = (zoneCode || '').trim().toUpperCase();
+    const aliasMap: Record<string, string> = {
+      HPT: 'KHP',
+      HP: 'KHP',
+      'HPT/W': 'KHP',
+      MBT: 'MN',
+      P1: 'P-1',
+    };
+    const normalizedCode = aliasMap[rawCode] || rawCode;
+    const byCode =
+      options.find((opt) => opt.id.toUpperCase() === normalizedCode) ||
+      options.find((opt) => opt.code?.toUpperCase() === normalizedCode);
+    if (byCode) return byCode;
+  }
+
+  if (subZoneName) {
+    const rawName = subZoneName.trim();
+    const lowerName = rawName.toLowerCase();
+    const normName = normalizeSubZona(rawName);
+
+    if (planType === 'rdtr_pwj_kta' && lowerName.includes('tanaman pangan')) {
+      const nonLp2b = options.find((opt) => opt.name.toLowerCase().includes('luar lp2b'));
+      if (nonLp2b) return nonLp2b;
+    }
+    if (planType === 'rdtr_yia' && lowerName.includes('pariwisata')) {
+      const darat = options.find((opt) => opt.name.toLowerCase().includes('darat'));
+      if (darat) return darat;
+    }
+
+    const byName =
+      options.find((opt) => opt.name.toLowerCase() === lowerName) ||
+      options.find((opt) => normalizeSubZona(opt.name) === normName) ||
+      options.find(
+        (opt) =>
+          normalizeSubZona(opt.name).includes(normName) ||
+          normName.includes(normalizeSubZona(opt.name))
+      );
+    if (byName) return byName;
+  }
+
+  return options[0];
+};
+

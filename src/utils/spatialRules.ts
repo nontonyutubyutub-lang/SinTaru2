@@ -1840,3 +1840,127 @@ export const calculateKkprFeasibility = ({
     recommendationCode: recommendationCode || `KKPR-REC-${zone.code}-2026`
   };
 };
+
+export interface BuildingIntensityInput {
+  planName: string;
+  zoneLabel: string;
+  kdbMax: number;
+  klbMax: number;
+  kdhMin: number;
+  kdbDisplay: string;
+  klbDisplay: string;
+  kdhDisplay: string;
+  isTd?: boolean;
+  landAreaM2: number;
+  footprintM2: number;
+  buildingFloors: number;
+  greenSpaceM2: number;
+}
+
+export interface BuildingIntensityResult {
+  status: 'SESUAI' | 'BERSYARAT' | 'TIDAK_SESUAI';
+  isFeasible: boolean;
+  isTd: boolean;
+  kdbAchieved: number;
+  kdbStatus: boolean;
+  klbAchieved: number;
+  klbStatus: boolean;
+  totalFloorAreaM2: number;
+  kdhAchieved: number;
+  kdhStatus: boolean;
+  notes: string[];
+}
+
+export const calculateIntensitasBangunan = ({
+  planName,
+  zoneLabel,
+  kdbMax,
+  klbMax,
+  kdhMin,
+  kdbDisplay,
+  klbDisplay,
+  kdhDisplay,
+  isTd = false,
+  landAreaM2,
+  footprintM2,
+  buildingFloors,
+  greenSpaceM2,
+}: BuildingIntensityInput): BuildingIntensityResult => {
+  const safeLandArea = landAreaM2 > 0 ? landAreaM2 : 1;
+  const safeFloors = Math.max(1, buildingFloors);
+  const safeFootprint = Math.max(0, footprintM2);
+  const safeGreenSpace = Math.max(0, greenSpaceM2);
+
+  const totalFloorAreaM2 = Number((safeFootprint * safeFloors).toFixed(2));
+  const kdbAchieved = Number(((safeFootprint / safeLandArea) * 100).toFixed(1));
+  const klbAchieved = Number(((safeFootprint * safeFloors) / safeLandArea).toFixed(2));
+  const kdhAchieved = Number(((safeGreenSpace / safeLandArea) * 100).toFixed(1));
+
+  if (isTd) {
+    return {
+      status: 'TIDAK_SESUAI',
+      isFeasible: false,
+      isTd: true,
+      kdbAchieved,
+      kdbStatus: false,
+      klbAchieved,
+      klbStatus: false,
+      totalFloorAreaM2,
+      kdhAchieved,
+      kdhStatus: false,
+      notes: [
+        `Pembangunan gedung pada zona/subzona "${zoneLabel}" (${planName}) berstatus TD (Tidak Diizinkan).`,
+      ],
+    };
+  }
+
+  const kdbStatus = kdbAchieved <= kdbMax;
+  const klbStatus = klbAchieved <= klbMax;
+  const kdhStatus = kdhAchieved >= kdhMin;
+
+  let status: 'SESUAI' | 'BERSYARAT' | 'TIDAK_SESUAI' = 'SESUAI';
+  const notes: string[] = [];
+
+  if (!kdbStatus || !klbStatus) {
+    status = 'TIDAK_SESUAI';
+    if (!kdbStatus) {
+      notes.push(
+        `Luas tapak dasar melebihi KDB maksimum (${kdbAchieved}% > ${kdbDisplay}). Kurangi luas tapak dasar bangunan.`
+      );
+    }
+    if (!klbStatus) {
+      notes.push(
+        `KLB hasil simulasi melebihi batas maksimum (${klbAchieved} > ${klbDisplay}). Kurangi luas tapak dasar atau jumlah lantai bangunan.`
+      );
+    }
+    if (!kdhStatus) {
+      notes.push(
+        `Area hijau / resapan kurang dari KDH minimum (${kdhAchieved}% < ${kdhDisplay}). Tambahkan area taman resapan.`
+      );
+    }
+  } else if (!kdhStatus) {
+    status = 'BERSYARAT';
+    notes.push(
+      `Area hijau / resapan kurang dari batas minimum (${kdhAchieved}% < ${kdhDisplay}). Tambahkan area taman resapan.`
+    );
+  } else {
+    status = 'SESUAI';
+    notes.push(
+      `Seluruh indikator intensitas bangunan (KDB, KLB, dan KDH) memenuhi ketentuan "${zoneLabel}" pada ${planName}.`
+    );
+  }
+
+  return {
+    status,
+    isFeasible: status !== 'TIDAK_SESUAI',
+    isTd: false,
+    kdbAchieved,
+    kdbStatus,
+    klbAchieved,
+    klbStatus,
+    totalFloorAreaM2,
+    kdhAchieved,
+    kdhStatus,
+    notes,
+  };
+};

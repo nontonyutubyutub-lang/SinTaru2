@@ -1,21 +1,25 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { SPATIAL_ZONES, STANDARD_ACTIVITIES } from '../data/zoningData';
 import { ParcelInfo } from '../types/spatial';
 import { soundEffects } from '../utils/audio';
-import { calculateKkprFeasibility } from '../utils/spatialRules';
+import { calculateIntensitasBangunan } from '../utils/spatialRules';
+import {
+  SpatialPlanType,
+  SPATIAL_PLAN_OPTIONS,
+  INTENSITAS_PWJ_KTA_FALLBACK,
+  INTENSITAS_BORDER_YIA_FALLBACK,
+  RdtrIntensitasRow,
+  parseRdtrIntensitasCsv,
+  getIntensityOptionsForPlan,
+  inferSpatialPlanFromSourceLayer,
+  findMatchingIntensityOption,
+} from '../utils/rdtrIntensitas';
 import {
   X,
   Calculator,
   CheckCircle2,
   AlertTriangle,
   XCircle,
-  FileCheck2,
   Printer,
-  Sparkles,
-  ArrowRight,
-  ShieldCheck,
-  Building,
-  TreePine
 } from 'lucide-react';
 
 interface KkprCalculatorModalProps {
@@ -23,6 +27,8 @@ interface KkprCalculatorModalProps {
   onClose: () => void;
   prefillParcel?: ParcelInfo | null;
   prefillZoneCode?: string;
+  prefillSourceLayer?: string;
+  prefillSubZoneName?: string;
 }
 
 export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
@@ -30,61 +36,124 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
   onClose,
   prefillParcel,
   prefillZoneCode,
+  prefillSourceLayer,
+  prefillSubZoneName,
 }) => {
-  const [selectedZoneCode, setSelectedZoneCode] = useState(
-    prefillParcel?.currentZoneCode || prefillZoneCode || SPATIAL_ZONES[0].code
-  );
-  const [selectedActivity, setSelectedActivity] = useState(STANDARD_ACTIVITIES[0].name);
+  const [pwjRows, setPwjRows] = useState<RdtrIntensitasRow[]>(INTENSITAS_PWJ_KTA_FALLBACK);
+  const [borderRows, setBorderRows] = useState<RdtrIntensitasRow[]>(INTENSITAS_BORDER_YIA_FALLBACK);
+
+  const [selectedPlan, setSelectedPlan] = useState<SpatialPlanType>('rtrw');
+  const [selectedZoneId, setSelectedZoneId] = useState<string>('PK');
   const [landAreaM2, setLandAreaM2] = useState<number>(prefillParcel ? prefillParcel.areaM2 : 1000);
-  const [footprintM2, setFootprintM2] = useState<number>(550);
-  const [totalFloorAreaM2, setTotalFloorAreaM2] = useState<number>(1800);
-  const [greenSpaceM2, setGreenSpaceM2] = useState<number>(200);
-  const [frontSetbackM, setFrontSetbackM] = useState<number>(8);
-  const [buildingFloors, setBuildingFloors] = useState<number>(4);
+  const [footprintM2, setFootprintM2] = useState<number>(500);
+  const [buildingFloors, setBuildingFloors] = useState<number>(2);
+  const [greenSpaceM2, setGreenSpaceM2] = useState<number>(300);
 
   useEffect(() => {
+    const abortController = new AbortController();
+
+    fetch('/assets/aistudio/Intensitas_PWJ_40bc0335.csv', { signal: abortController.signal })
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((csvText) => {
+        const parsed = parseRdtrIntensitasCsv(csvText);
+        if (parsed.length > 0) setPwjRows(parsed);
+      })
+      .catch(() => {
+        // Fallback ke INTENSITAS_PWJ_KTA_FALLBACK
+      });
+
+    fetch('/assets/aistudio/Intensitas_Border_7da0a76b.csv', { signal: abortController.signal })
+      .then((res) => (res.ok ? res.text() : Promise.reject(new Error(`HTTP ${res.status}`))))
+      .then((csvText) => {
+        const parsed = parseRdtrIntensitasCsv(csvText);
+        if (parsed.length > 0) setBorderRows(parsed);
+      })
+      .catch(() => {
+        // Fallback ke INTENSITAS_BORDER_YIA_FALLBACK
+      });
+
+    return () => abortController.abort();
+  }, []);
+
+  const zoneOptions = useMemo(
+    () => getIntensityOptionsForPlan(selectedPlan, pwjRows, borderRows),
+    [selectedPlan, pwjRows, borderRows]
+  );
+
+  useEffect(() => {
+    if (!isOpen) return;
+
     if (prefillParcel) {
-      setSelectedZoneCode(prefillParcel.currentZoneCode);
+      const options = getIntensityOptionsForPlan('rtrw', pwjRows, borderRows);
+      const matched = findMatchingIntensityOption('rtrw', options, prefillParcel.currentZoneCode);
+      setSelectedPlan('rtrw');
+      setSelectedZoneId(matched.id);
       setLandAreaM2(prefillParcel.areaM2);
       setFootprintM2(Math.round(prefillParcel.areaM2 * 0.5));
-      setTotalFloorAreaM2(Math.round(prefillParcel.areaM2 * 1.5));
-      setGreenSpaceM2(Math.round(prefillParcel.areaM2 * 0.2));
-      setFrontSetbackM(prefillParcel.gsbMin);
-    } else if (prefillZoneCode) {
-      setSelectedZoneCode(prefillZoneCode);
+      setBuildingFloors(2);
+      setGreenSpaceM2(Math.round(prefillParcel.areaM2 * 0.3));
+    } else if (prefillSourceLayer || prefillZoneCode || prefillSubZoneName) {
+      const plan = inferSpatialPlanFromSourceLayer(prefillSourceLayer);
+      const options = getIntensityOptionsForPlan(plan, pwjRows, borderRows);
+      const matched = findMatchingIntensityOption(
+        plan,
+        options,
+        prefillZoneCode,
+        prefillSubZoneName
+      );
+      setSelectedPlan(plan);
+      setSelectedZoneId(matched.id);
     }
-  }, [prefillParcel, prefillZoneCode, isOpen]);
-
-  const currentZone =
-    SPATIAL_ZONES.find((z) => z.code === selectedZoneCode) || SPATIAL_ZONES[0];
-
-  const result = useMemo(() => {
-    const hash = Math.abs(
-      Math.round(landAreaM2 * 13 + footprintM2 * 7 + totalFloorAreaM2 * 3 + greenSpaceM2 * 5 + frontSetbackM * 11)
-    ) % 900000;
-    const recommendationCode = `KKPR-REC-${String(100000 + hash)}/2026`;
-
-    return calculateKkprFeasibility({
-      zone: currentZone,
-      selectedActivity,
-      landAreaM2,
-      footprintM2,
-      totalFloorAreaM2,
-      greenSpaceM2,
-      frontSetbackM,
-      recommendationCode,
-    });
   }, [
-    currentZone,
-    selectedActivity,
-    landAreaM2,
-    footprintM2,
-    totalFloorAreaM2,
-    greenSpaceM2,
-    frontSetbackM,
+    isOpen,
+    prefillParcel,
+    prefillZoneCode,
+    prefillSourceLayer,
+    prefillSubZoneName,
+    pwjRows,
+    borderRows,
   ]);
 
+  const currentZone = useMemo(
+    () => zoneOptions.find((opt) => opt.id === selectedZoneId) || zoneOptions[0],
+    [zoneOptions, selectedZoneId]
+  );
+
+  const currentPlanLabel = useMemo(
+    () => SPATIAL_PLAN_OPTIONS.find((p) => p.id === selectedPlan)?.label || SPATIAL_PLAN_OPTIONS[0].label,
+    [selectedPlan]
+  );
+
+  const result = useMemo(
+    () =>
+      calculateIntensitasBangunan({
+        planName: currentPlanLabel,
+        zoneLabel: currentZone.label,
+        kdbMax: currentZone.kdbMax,
+        klbMax: currentZone.klbMax,
+        kdhMin: currentZone.kdhMin,
+        kdbDisplay: currentZone.kdbDisplay,
+        klbDisplay: currentZone.klbDisplay,
+        kdhDisplay: currentZone.kdhDisplay,
+        isTd: currentZone.isTd,
+        landAreaM2,
+        footprintM2,
+        buildingFloors,
+        greenSpaceM2,
+      }),
+    [currentPlanLabel, currentZone, landAreaM2, footprintM2, buildingFloors, greenSpaceM2]
+  );
+
   if (!isOpen) return null;
+
+  const handlePlanChange = (nextPlan: SpatialPlanType) => {
+    soundEffects.playClick();
+    setSelectedPlan(nextPlan);
+    const nextOptions = getIntensityOptionsForPlan(nextPlan, pwjRows, borderRows);
+    if (nextOptions.length > 0) {
+      setSelectedZoneId(nextOptions[0].id);
+    }
+  };
 
   const handlePrint = () => {
     soundEffects.playClick();
@@ -102,10 +171,10 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
             </div>
             <div>
               <h3 className="font-syne font-bold text-lg sm:text-xl text-white">
-                Kalkulator Kelayakan Spasial KKPR & PBG
+                Kalkulator Intensitas Bangunan
               </h3>
               <p className="font-mono text-xs text-white/50">
-                Simulasi Kepatuhan Intensitas Tata Ruang Berbasis RTRW Kabupaten Purworejo
+                Simulasi Kepatuhan Intensitas Tata Ruang Berbasis RTRW & RDTR Kabupaten Purworejo
               </p>
             </div>
           </div>
@@ -115,7 +184,7 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               soundEffects.playClick();
               onClose();
             }}
-            aria-label="Tutup kalkulator KKPR"
+            aria-label="Tutup kalkulator intensitas bangunan"
             className="w-9 h-9 rounded-full bg-white/5 hover:bg-white/15 border border-white/10 flex items-center justify-center text-white/70 hover:text-white transition-colors cursor-pointer"
           >
             <X className="w-5 h-5" />
@@ -127,42 +196,39 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
           {/* Left Form: Parameter Inputs */}
           <div className="lg:col-span-6 space-y-4 font-mono text-xs">
             <div>
-              <label htmlFor="kkpr-zone-select" className="block text-white/70 mb-1.5 font-semibold">
-                1. Pilih Peruntukan Zona RTRW
+              <label htmlFor="kkpr-plan-select" className="block text-white/70 mb-1.5 font-semibold">
+                1. Pilih Rencana Tata Ruang
               </label>
               <select
-                id="kkpr-zone-select"
-                value={selectedZoneCode}
-                onChange={(e) => {
-                  soundEffects.playClick();
-                  setSelectedZoneCode(e.target.value);
-                }}
+                id="kkpr-plan-select"
+                value={selectedPlan}
+                onChange={(e) => handlePlanChange(e.target.value as SpatialPlanType)}
                 className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#38ef7d] transition-colors"
               >
-                {SPATIAL_ZONES.map((z) => (
-                  <option key={z.id} value={z.code}>
-                    {z.code} — {z.name}
+                {SPATIAL_PLAN_OPTIONS.map((plan) => (
+                  <option key={plan.id} value={plan.id}>
+                    {plan.label}
                   </option>
                 ))}
               </select>
             </div>
 
             <div>
-              <label htmlFor="kkpr-activity-select" className="block text-white/70 mb-1.5 font-semibold">
-                2. Rencana Kegiatan Pemanfaatan Ruang
+              <label htmlFor="kkpr-zone-select" className="block text-white/70 mb-1.5 font-semibold">
+                2. Pilihan Zona/Subzona
               </label>
               <select
-                id="kkpr-activity-select"
-                value={selectedActivity}
+                id="kkpr-zone-select"
+                value={currentZone.id}
                 onChange={(e) => {
                   soundEffects.playClick();
-                  setSelectedActivity(e.target.value);
+                  setSelectedZoneId(e.target.value);
                 }}
                 className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2.5 text-white focus:outline-none focus:border-[#38ef7d] transition-colors"
               >
-                {STANDARD_ACTIVITIES.map((act) => (
-                  <option key={act.id} value={act.name}>
-                    {act.name}
+                {zoneOptions.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
                   </option>
                 ))}
               </select>
@@ -170,20 +236,28 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-white/60 mb-1">Luas Lahan (m²)</label>
+                <label htmlFor="calc-land-area" className="block text-white/60 mb-1">
+                  Luas Lahan (m²)
+                </label>
                 <input
+                  id="calc-land-area"
                   type="number"
+                  min={1}
                   value={landAreaM2}
-                  onChange={(e) => setLandAreaM2(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => setLandAreaM2(Math.max(1, Number(e.target.value) || 0))}
                   className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
               <div>
-                <label className="block text-white/60 mb-1">Luas Tapak Dasar (m²)</label>
+                <label htmlFor="calc-footprint" className="block text-white/60 mb-1">
+                  Luas Tapak Dasar (m²)
+                </label>
                 <input
+                  id="calc-footprint"
                   type="number"
+                  min={0}
                   value={footprintM2}
-                  onChange={(e) => setFootprintM2(Math.max(0, Number(e.target.value)))}
+                  onChange={(e) => setFootprintM2(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
@@ -191,41 +265,28 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
 
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block text-white/60 mb-1">Total Luas Lantai (m²)</label>
+                <label htmlFor="calc-floors" className="block text-white/60 mb-1">
+                  Jumlah Lantai Bangunan
+                </label>
                 <input
+                  id="calc-floors"
                   type="number"
-                  value={totalFloorAreaM2}
-                  onChange={(e) => setTotalFloorAreaM2(Math.max(0, Number(e.target.value)))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
-                />
-              </div>
-              <div>
-                <label className="block text-white/60 mb-1">Area Hijau / Resapan (m²)</label>
-                <input
-                  type="number"
-                  value={greenSpaceM2}
-                  onChange={(e) => setGreenSpaceM2(Math.max(0, Number(e.target.value)))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-3">
-              <div>
-                <label className="block text-white/60 mb-1">Sempadan Depan / GSB (m)</label>
-                <input
-                  type="number"
-                  value={frontSetbackM}
-                  onChange={(e) => setFrontSetbackM(Math.max(0, Number(e.target.value)))}
-                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
-                />
-              </div>
-              <div>
-                <label className="block text-white/60 mb-1">Jumlah Lantai Bangunan</label>
-                <input
-                  type="number"
+                  min={1}
                   value={buildingFloors}
-                  onChange={(e) => setBuildingFloors(Math.max(1, Number(e.target.value)))}
+                  onChange={(e) => setBuildingFloors(Math.max(1, Number(e.target.value) || 1))}
+                  className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
+                />
+              </div>
+              <div>
+                <label htmlFor="calc-green-space" className="block text-white/60 mb-1">
+                  Area Hijau / Resapan (m²)
+                </label>
+                <input
+                  id="calc-green-space"
+                  type="number"
+                  min={0}
+                  value={greenSpaceM2}
+                  onChange={(e) => setGreenSpaceM2(Math.max(0, Number(e.target.value) || 0))}
                   className="w-full bg-[#131722] border border-white/15 rounded-xl px-3 py-2 text-white focus:outline-none focus:border-[#38ef7d]"
                 />
               </div>
@@ -233,7 +294,15 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
 
             <div className="p-3 bg-white/5 border border-white/10 rounded-xl text-[11px] text-white/60">
               <span className="text-[#38ef7d] font-bold block mb-1">Pedoman Zonasi Terpilih:</span>
-              KDB Maks: {currentZone.kdbMax}% · KLB Maks: {currentZone.klbMax} · KDH Min: {currentZone.kdhMin}% · GSB Min: {currentZone.gsbMin}m · Maks Ketinggian: {currentZone.maxHeight} Lantai
+              <span>
+                KDB Maks: {currentZone.kdbDisplay} · KLB Maks: {currentZone.klbDisplay} · KDH Min:{' '}
+                {currentZone.kdhDisplay}
+              </span>
+              {currentZone.note && (
+                <span className="block text-amber-300/80 text-[10px] mt-1">
+                  * {currentZone.note}
+                </span>
+              )}
             </div>
           </div>
 
@@ -265,48 +334,70 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
                 {/* KDB */}
                 <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-white/60 block text-[10px]">KDB (Koefisien Dasar Bangunan)</span>
+                    <span className="text-white/60 block text-[10px]">
+                      KDB (Koefisien Dasar Bangunan)
+                    </span>
                     <span className="text-white font-bold">{result.kdbAchieved}%</span>
-                    <span className="text-white/40 text-[10px]"> (Maks {currentZone.kdbMax}%)</span>
+                    <span className="text-white/40 text-[10px]">
+                      {' '}
+                      (Maks {currentZone.kdbDisplay})
+                    </span>
                   </div>
-                  <span className={`font-bold ${result.kdbStatus ? 'text-[#38ef7d]' : 'text-rose-400'}`}>
-                    {result.kdbStatus ? 'MEMENUHI' : 'MELEBIHI'}
+                  <span
+                    className={`font-bold ${
+                      result.isTd || !result.kdbStatus ? 'text-rose-400' : 'text-[#38ef7d]'
+                    }`}
+                  >
+                    {result.isTd ? 'TD' : result.kdbStatus ? 'MEMENUHI' : 'MELEBIHI'}
                   </span>
                 </div>
 
                 {/* KLB */}
-                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs">
+                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs gap-2">
                   <div>
-                    <span className="text-white/60 block text-[10px]">KLB (Koefisien Lantai Bangunan)</span>
+                    <span className="text-white/60 block text-[10px]">
+                      KLB (Koefisien Lantai Bangunan)
+                    </span>
                     <span className="text-white font-bold">{result.klbAchieved}</span>
-                    <span className="text-white/40 text-[10px]"> (Maks {currentZone.klbMax})</span>
+                    <span className="text-white/40 text-[10px]">
+                      {' '}
+                      (Maks {currentZone.klbDisplay})
+                    </span>
+                    <span className="text-white/40 block text-[10px] mt-0.5">
+                      Total Luas Lantai: {result.totalFloorAreaM2.toLocaleString('id-ID')} m²
+                    </span>
                   </div>
-                  <span className={`font-bold ${result.klbStatus ? 'text-[#38ef7d]' : 'text-rose-400'}`}>
-                    {result.klbStatus ? 'MEMENUHI' : 'MELEBIHI'}
+                  <span
+                    className={`font-bold shrink-0 ${
+                      result.isTd || !result.klbStatus ? 'text-rose-400' : 'text-[#38ef7d]'
+                    }`}
+                  >
+                    {result.isTd ? 'TD' : result.klbStatus ? 'MEMENUHI' : 'MELEBIHI'}
                   </span>
                 </div>
 
                 {/* KDH */}
                 <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs">
                   <div>
-                    <span className="text-white/60 block text-[10px]">KDH (Koefisien Dasar Hijau)</span>
+                    <span className="text-white/60 block text-[10px]">
+                      KDH (Koefisien Dasar Hijau)
+                    </span>
                     <span className="text-white font-bold">{result.kdhAchieved}%</span>
-                    <span className="text-white/40 text-[10px]"> (Min {currentZone.kdhMin}%)</span>
+                    <span className="text-white/40 text-[10px]">
+                      {' '}
+                      (Min {currentZone.kdhDisplay})
+                    </span>
                   </div>
-                  <span className={`font-bold ${result.kdhStatus ? 'text-[#38ef7d]' : 'text-amber-400'}`}>
-                    {result.kdhStatus ? 'MEMENUHI' : 'KURANG'}
-                  </span>
-                </div>
-
-                {/* GSB */}
-                <div className="bg-white/5 p-2.5 rounded-xl flex items-center justify-between text-xs">
-                  <div>
-                    <span className="text-white/60 block text-[10px]">GSB (Sempadan Bangunan)</span>
-                    <span className="text-white font-bold">{frontSetbackM} Meter</span>
-                    <span className="text-white/40 text-[10px]"> (Min {currentZone.gsbMin}m)</span>
-                  </div>
-                  <span className={`font-bold ${result.gsbStatus ? 'text-[#38ef7d]' : 'text-amber-400'}`}>
-                    {result.gsbStatus ? 'MEMENUHI' : 'KURANG'}
+                  <span
+                    className={`font-bold ${
+                      result.isTd
+                        ? 'text-rose-400'
+                        : result.kdhStatus
+                        ? 'text-[#38ef7d]'
+                        : 'text-amber-400'
+                    }`}
+                  >
+                    {result.isTd ? 'TD' : result.kdhStatus ? 'MEMENUHI' : 'KURANG'}
                   </span>
                 </div>
               </div>
@@ -322,13 +413,10 @@ export const KkprCalculatorModal: React.FC<KkprCalculatorModalProps> = ({
               </div>
             </div>
 
-            {/* Document Verification Footer */}
-            <div className="pt-4 border-t border-white/10 flex items-center justify-between">
-              <div className="text-[10px] text-white/40">
-                <span>KODE RESMI SIMULASI:</span>
-                <span className="block text-white font-mono">{result.recommendationCode}</span>
-              </div>
+            {/* Print Action Footer */}
+            <div className="pt-4 border-t border-white/10 flex items-center justify-end">
               <button
+                type="button"
                 onClick={handlePrint}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-white font-mono text-xs transition-colors cursor-pointer"
               >
