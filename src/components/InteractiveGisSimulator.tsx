@@ -103,8 +103,32 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
     };
   };
 
+  const isMapAlive = (map: L.Map | null | undefined): map is L.Map => {
+    if (!map || mapRef.current !== map) return false;
+    const internal = map as unknown as { _mapPane?: HTMLElement; _container?: HTMLElement };
+    return Boolean(internal._mapPane && internal._container && internal._container.isConnected);
+  };
+
+  const safeFitBounds = (
+    map: L.Map | null | undefined,
+    bounds: L.LatLngBoundsExpression,
+    options?: L.FitBoundsOptions
+  ) => {
+    if (!isMapAlive(map)) return;
+    try {
+      const latLngBounds = bounds instanceof L.LatLngBounds ? bounds : L.latLngBounds(bounds);
+      if (!latLngBounds.isValid()) return;
+      map.fitBounds(latLngBounds, options);
+    } catch (err) {
+      console.warn('fitBounds dilewati:', err);
+    }
+  };
+
   useEffect(() => {
     if (!mapContainerRef.current || mapRef.current) return;
+
+    let isActive = true;
+    const abortController = new AbortController();
 
     const purworejoBounds: L.LatLngBoundsExpression = [[-7.91, 109.78], [-7.50, 110.16]];
     const map = L.map(mapContainerRef.current, {
@@ -113,6 +137,7 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
       zoomControl: false,
       attributionControl: false,
     });
+    mapRef.current = map;
 
     const darkTiles = L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
       maxZoom: 19,
@@ -123,10 +148,10 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
     parcelMarkersRef.current = markersGroup;
 
     // Load mask boundary
-    fetch('/bone_bolango_mask.geojson')
+    fetch('/bone_bolango_mask.geojson', { signal: abortController.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((maskData) => {
-        if (!maskData || !Array.isArray(maskData.features) || !mapRef.current) return;
+        if (!isActive || !maskData || !Array.isArray(maskData.features) || !isMapAlive(map)) return;
         const mask = L.geoJSON(maskData, {
           style: {
             color: '#38ef7d',
@@ -142,16 +167,17 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
       .catch(() => {});
 
     // Load real /pola_ruang.json
-    fetch('/pola_ruang.json')
+    fetch('/pola_ruang.json', { signal: abortController.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (!data || !Array.isArray(data.features) || !mapRef.current) return;
+        if (!isActive || !data || !Array.isArray(data.features) || !isMapAlive(map)) return;
         const layer = L.geoJSON(data, {
           style: (feature) => getSimulatorStyle(feature),
           onEachFeature: (feature, l) => {
             const p = feature?.properties || {};
 
             l.on('click', (e: L.LeafletMouseEvent) => {
+              if (!isMapAlive(map)) return;
               L.DomEvent.stopPropagation(e);
               soundEffects.playHover();
               const aturan = getAturanZonasi(feature);
@@ -161,7 +187,7 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
 
               if (clickMarkerRef.current) {
                 clickMarkerRef.current.setLatLng(e.latlng);
-              } else if (mapRef.current) {
+              } else if (isMapAlive(mapRef.current)) {
                 clickMarkerRef.current = L.circleMarker(e.latlng, {
                   radius: 7,
                   color: '#38ef7d',
@@ -204,26 +230,42 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
         }).addTo(map);
 
         polaLayerRef.current = layer;
-        if (layer.getLayers().length > 0) {
-          map.fitBounds(layer.getBounds(), { padding: [18, 18] });
+        if (layer.getLayers().length > 0 && layer.getBounds().isValid()) {
+          safeFitBounds(map, layer.getBounds(), { padding: [18, 18], animate: false });
         } else {
-          map.fitBounds(purworejoBounds, { padding: [18, 18] });
+          safeFitBounds(map, purworejoBounds, { padding: [18, 18], animate: false });
         }
         setIsPolaLoaded(true);
       })
-      .catch(() => {
-        map.fitBounds(purworejoBounds, { padding: [18, 18] });
+      .catch((err) => {
+        if (err?.name === 'AbortError' || !isActive || !isMapAlive(map)) return;
+        safeFitBounds(map, purworejoBounds, { padding: [18, 18], animate: false });
       });
 
-    mapRef.current = map;
     const timer = setTimeout(() => {
-      map.invalidateSize();
+      if (isActive && isMapAlive(map)) {
+        map.invalidateSize();
+      }
     }, 150);
 
     return () => {
+      isActive = false;
+      abortController.abort();
       clearTimeout(timer);
-      map.remove();
-      mapRef.current = null;
+      try {
+        map.stop();
+        map.remove();
+      } catch (err) {
+        console.warn('Pembersihan simulator peta dilewati:', err);
+      }
+      if (mapRef.current === map) {
+        mapRef.current = null;
+      }
+      polaLayerRef.current = null;
+      maskLayerRef.current = null;
+      basemapLayerRef.current = null;
+      parcelMarkersRef.current = null;
+      clickMarkerRef.current = null;
     };
   }, []);
 
@@ -305,15 +347,18 @@ export const InteractiveGisSimulator: React.FC<InteractiveGisSimulatorProps> = (
     setActiveParcel(p);
     setCustomCoord(null);
     onSelectParcel(p);
-    mapRef.current?.flyTo(p.coordinates, 13, { duration: 0.7 });
+    if (isMapAlive(mapRef.current)) {
+      mapRef.current.flyTo(p.coordinates, 13, { duration: 0.7 });
+    }
   };
 
   const handleResetView = () => {
     setCustomCoord(null);
+    if (!isMapAlive(mapRef.current)) return;
     if (polaLayerRef.current && polaLayerRef.current.getLayers().length > 0) {
-      mapRef.current?.fitBounds(polaLayerRef.current.getBounds(), { padding: [18, 18] });
+      safeFitBounds(mapRef.current, polaLayerRef.current.getBounds(), { padding: [18, 18] });
     } else {
-      mapRef.current?.setView([-7.7075, 110.0153], 11);
+      mapRef.current.setView([-7.7075, 110.0153], 11);
     }
   };
 

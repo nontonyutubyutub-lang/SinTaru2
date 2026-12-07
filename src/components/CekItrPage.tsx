@@ -510,10 +510,34 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     };
   };
 
+  const isMapAlive = (map: L.Map | null | undefined): map is L.Map => {
+    if (!map || mapInstanceRef.current !== map) return false;
+    const internal = map as unknown as { _mapPane?: HTMLElement; _container?: HTMLElement };
+    return Boolean(internal._mapPane && internal._container && internal._container.isConnected);
+  };
+
+  const safeFitBounds = (
+    map: L.Map | null | undefined,
+    bounds: L.LatLngBoundsExpression,
+    options?: L.FitBoundsOptions
+  ) => {
+    if (!isMapAlive(map)) return;
+    try {
+      const latLngBounds = bounds instanceof L.LatLngBounds ? bounds : L.latLngBounds(bounds);
+      if (!latLngBounds.isValid()) return;
+      map.fitBounds(latLngBounds, options);
+    } catch (err) {
+      console.warn('fitBounds dilewati karena status peta tidak aktif:', err);
+    }
+  };
+
   // Initialize Leaflet Map (Kabupaten Purworejo)
   useEffect(() => {
     if (!mapContainerRef.current) return;
     if (mapInstanceRef.current) return;
+
+    let isActive = true;
+    const abortController = new AbortController();
 
     const initialCenter: [number, number] = [-7.7075, 110.0153];
     const initialZoom = 11;
@@ -525,6 +549,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       zoomControl: false,
       attributionControl: false
     });
+    mapInstanceRef.current = map;
 
     // Basemap: Default Clean OpenStreetMap
     const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -546,9 +571,10 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     renderCapitalMarkers(capitalsGroup);
 
     // Load Official Purworejo Masking Polygon
-    fetch('/bone_bolango_mask.geojson')
+    fetch('/bone_bolango_mask.geojson', { signal: abortController.signal })
       .then((res) => (res.ok && (res.headers.get('content-type') || '').includes('json') ? res.json() : null))
       .then((maskData) => {
+        if (!isActive || !isMapAlive(map)) return;
         if (!maskData || !Array.isArray(maskData.features) || maskData.features.length === 0) return;
         L.geoJSON(maskData, {
           style: {
@@ -562,6 +588,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         }).addTo(map);
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('Masking Purworejo belum termuat:', err);
       });
 
@@ -572,20 +599,26 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const loadAdminGeoJson = async () => {
       const tryFetch = async (url: string) => {
         try {
-          const res = await fetch(url);
+          const res = await fetch(url, { signal: abortController.signal });
           if (!res.ok) return null;
           const text = await res.text();
           const parsed = JSON.parse(text);
           return parsed && Array.isArray(parsed.features) && parsed.features.length > 0 ? parsed : null;
-        } catch {
+        } catch (err: any) {
+          if (err?.name === 'AbortError') throw err;
           return null;
         }
       };
 
-      const desaData = await tryFetch('/Adm_Desa_AR.json').then((d) => d || tryFetch(ADMIN_DESA_GITHUB_URL));
+      const desaData = await tryFetch('/Adm_Desa_AR.json').then((d) => {
+        if (!isActive) return null;
+        return d || tryFetch(ADMIN_DESA_GITHUB_URL);
+      });
+
+      if (!isActive || !isMapAlive(map)) return;
 
       if (!desaData) {
-        map.fitBounds(purworejoBounds, { padding: [25, 25] });
+        safeFitBounds(map, purworejoBounds, { padding: [25, 25], animate: false });
         return;
       }
 
@@ -618,6 +651,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               desaLayer.resetStyle(e.target);
             },
             click: (e) => {
+              if (!isMapAlive(map)) return;
               L.DomEvent.stopPropagation(e);
               soundEffects.playClick();
               const targetLatLng = e.latlng || (layer as L.Polygon).getBounds().getCenter();
@@ -635,23 +669,26 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             }
           });
         }
-      }).addTo(map);
+      });
 
+      if (!isActive || !isMapAlive(map)) return;
+      desaLayer.addTo(map);
       desaGeoJsonLayerRef.current = desaLayer;
       desaLayer.bringToFront();
 
       const fitTarget = desaGeoJsonLayerRef.current;
-      if (fitTarget && fitTarget.getLayers().length > 0) {
-        map.fitBounds(fitTarget.getBounds(), { padding: [25, 25] });
+      if (fitTarget && fitTarget.getLayers().length > 0 && fitTarget.getBounds().isValid()) {
+        safeFitBounds(map, fitTarget.getBounds(), { padding: [25, 25], animate: false });
       } else {
-        map.fitBounds(purworejoBounds, { padding: [25, 25] });
+        safeFitBounds(map, purworejoBounds, { padding: [25, 25], animate: false });
       }
       setIsAdminLayersLoaded(true);
     };
 
     loadAdminGeoJson().catch((err) => {
+      if (err?.name === 'AbortError' || !isActive || !isMapAlive(map)) return;
       console.warn('Gagal memuat GeoJSON Purworejo:', err);
-      map.fitBounds(purworejoBounds, { padding: [25, 25] });
+      safeFitBounds(map, purworejoBounds, { padding: [25, 25], animate: false });
     });
 
     // Map Click: Deselect inspection
@@ -659,23 +696,38 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       setSelectedItr(null);
     });
 
-    mapInstanceRef.current = map;
-
     const timer = setTimeout(() => {
-      map.invalidateSize();
+      if (isActive && isMapAlive(map)) {
+        map.invalidateSize();
+      }
     }, 200);
 
     return () => {
+      isActive = false;
+      abortController.abort();
       clearTimeout(timer);
-      map.remove();
-      mapInstanceRef.current = null;
+      try {
+        map.stop();
+        map.remove();
+      } catch (err) {
+        console.warn('Pembersihan peta dilewati:', err);
+      }
+      if (mapInstanceRef.current === map) {
+        mapInstanceRef.current = null;
+      }
+      desaGeoJsonLayerRef.current = null;
+      capitalsLayerGroupRef.current = null;
+      tileLayerRef.current = null;
+      inspectionMarkerRef.current = null;
+      measureLineRef.current = null;
+      uploadedLayerRef.current = null;
     };
   }, []);
 
   // Update styles & visibility for Batas Administrasi Desa
   useEffect(() => {
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!isMapAlive(map)) return;
 
     if (desaGeoJsonLayerRef.current) {
       if (!showAdministrasi || !showBatasDesa) {
@@ -708,22 +760,23 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
   // Update Capitals Visibility tied to Administrasi
   useEffect(() => {
-    if (!capitalsLayerGroupRef.current || !mapInstanceRef.current) return;
+    const map = mapInstanceRef.current;
+    if (!capitalsLayerGroupRef.current || !isMapAlive(map)) return;
     if (showAdministrasi) {
-      if (!mapInstanceRef.current.hasLayer(capitalsLayerGroupRef.current)) {
-        capitalsLayerGroupRef.current.addTo(mapInstanceRef.current);
+      if (!map.hasLayer(capitalsLayerGroupRef.current)) {
+        capitalsLayerGroupRef.current.addTo(map);
       }
     } else {
-      if (mapInstanceRef.current.hasLayer(capitalsLayerGroupRef.current)) {
-        mapInstanceRef.current.removeLayer(capitalsLayerGroupRef.current);
+      if (map.hasLayer(capitalsLayerGroupRef.current)) {
+        map.removeLayer(capitalsLayerGroupRef.current);
       }
     }
   }, [showAdministrasi]);
 
   // Pola Ruang 3 Sub-Layers Visibility & Opacity Effect
   useEffect(() => {
-    if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
+    if (!isMapAlive(map)) return;
     const styleFn = (feature: any) => getPolaRuangFeatureStyle(feature, polaRuangOpacity);
 
     const syncPolaSubLayer = (layer: L.GeoJSON | null, visible: boolean) => {
@@ -763,8 +816,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
   // Struktur Ruang Layer Visibility & Opacity Effect
   useEffect(() => {
-    if (!mapInstanceRef.current) return;
     const map = mapInstanceRef.current;
+    if (!isMapAlive(map)) return;
 
     if (!showStrukturRuang) {
       if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
@@ -1205,14 +1258,18 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
   // Check and auto-load Pola Ruang (RTRW & RDTR) and Struktur Ruang JSON from /public
   useEffect(() => {
+    let isActive = true;
+    const abortController = new AbortController();
+
     const fetchOptionalGeoJson = async (url: string) => {
       try {
-        const res = await fetch(url);
+        const res = await fetch(url, { signal: abortController.signal });
         if (!res.ok) return null;
         const text = await res.text();
         const data = JSON.parse(text);
         return data && Array.isArray(data.features) && data.features.length > 0 ? data : null;
-      } catch {
+      } catch (err: any) {
+        if (err?.name === 'AbortError') throw err;
         return null;
       }
     };
@@ -1224,13 +1281,15 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
     const loadPolaRuangRtrw = async () => {
       let data = await fetchOptionalGeoJson('/pola_ruang.json');
+      if (!isActive) return;
       if (!data) {
         for (const fallbackUrl of POLA_RUANG_GITHUB_URLS) {
           data = await fetchOptionalGeoJson(fallbackUrl);
+          if (!isActive) return;
           if (data) break;
         }
       }
-      if (!data) return;
+      if (!data || !isActive) return;
 
       const validFeatures = (data.features || []).filter(
         (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
@@ -1245,6 +1304,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         cleanData,
         'Rencana Tata Ruang Wilayah Kab. Purworejo'
       );
+      if (!isActive) return;
       polaRuangLayerRef.current = layer;
       setPolaRuangCounts(nextCounts);
       setPolaRuangTotalFeatures(totalFeatures);
@@ -1253,12 +1313,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     };
 
     loadPolaRuangRtrw().catch((err) => {
+      if (err?.name === 'AbortError') return;
       console.warn('Pola Ruang RTRW belum termuat:', err);
     });
 
     fetchOptionalGeoJson('/RDTR_PWJ-KTA.json')
       .then((data) => {
-        if (!data) return;
+        if (!data || !isActive) return;
         const validFeatures = (data.features || []).filter(
           (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
         );
@@ -1272,18 +1333,20 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           cleanData,
           'RDTR Perkotaan Purworejo-Kutoarjo'
         );
+        if (!isActive) return;
         rdtrPwjKtaLayerRef.current = layer;
         setRdtrPwjKtaTotalFeatures(totalFeatures);
         setIsRdtrPwjKtaLoaded(true);
         setRdtrPwjKtaFileName('RDTR_PWJ-KTA.json');
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('RDTR Perkotaan Purworejo-Kutoarjo belum termuat:', err);
       });
 
     fetchOptionalGeoJson('/RDTR_Border.json')
       .then((data) => {
-        if (!data) return;
+        if (!data || !isActive) return;
         const validFeatures = (data.features || []).filter(
           (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
         );
@@ -1297,18 +1360,20 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           cleanData,
           'RDTR Perbatasan Sekitar YIA'
         );
+        if (!isActive) return;
         rdtrYiaLayerRef.current = layer;
         setRdtrYiaTotalFeatures(totalFeatures);
         setIsRdtrYiaLoaded(true);
         setRdtrYiaFileName('RDTR_Border.json');
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('RDTR Perbatasan Sekitar YIA belum termuat:', err);
       });
 
     fetchOptionalGeoJson('/struktur_ruang.json')
       .then((data) => {
-        if (!data) return;
+        if (!data || !isActive) return;
         const validFeatures = (data.features || []).filter(
           (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
         );
@@ -1340,53 +1405,67 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             );
           }
         });
+        if (!isActive) return;
         strukturRuangLayerRef.current = layer;
         setStrukturRuangTotalFeatures(validFeatures.length);
         setIsStrukturRuangLoaded(true);
         setStrukturRuangFileName('struktur_ruang.json');
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('Struktur Ruang belum termuat:', err);
       });
 
-    fetch('/assets/aistudio/Ketentuan_Pemanfaatan_RTRW_0c266888.csv')
+    fetch('/assets/aistudio/Ketentuan_Pemanfaatan_RTRW_0c266888.csv', { signal: abortController.signal })
       .then((res) => (res.ok ? res.text() : ''))
       .then((csvText) => {
-        if (!csvText) return;
+        if (!csvText || !isActive) return;
         const parsed = parseKetentuanPemanfaatanCsv(csvText);
         if (parsed.length > 0) {
           setRtrwKetentuanRows(parsed);
         }
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('Ketentuan Pemanfaatan RTRW CSV fallback digunakan:', err);
       });
 
-    fetch('/assets/aistudio/Intensitas_PWJ_40bc0335.csv')
+    fetch('/assets/aistudio/Intensitas_PWJ_40bc0335.csv', { signal: abortController.signal })
       .then((res) => (res.ok ? res.text() : ''))
       .then((csvText) => {
-        if (!csvText) return;
+        if (!csvText || !isActive) return;
         const parsed = parseRdtrIntensitasCsv(csvText);
         if (parsed.length > 0) {
           rdtrPwjIntensitasRef.current = parsed;
         }
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('Intensitas RDTR PWJ-KTA CSV fallback digunakan:', err);
       });
 
-    fetch('/assets/aistudio/Intensitas_Border_7da0a76b.csv')
+    fetch('/assets/aistudio/Intensitas_Border_7da0a76b.csv', { signal: abortController.signal })
       .then((res) => (res.ok ? res.text() : ''))
       .then((csvText) => {
-        if (!csvText) return;
+        if (!csvText || !isActive) return;
         const parsed = parseRdtrIntensitasCsv(csvText);
         if (parsed.length > 0) {
           rdtrBorderIntensitasRef.current = parsed;
         }
       })
       .catch((err) => {
+        if (err?.name === 'AbortError') return;
         console.warn('Intensitas RDTR Border YIA CSV fallback digunakan:', err);
       });
+
+    return () => {
+      isActive = false;
+      abortController.abort();
+      polaRuangLayerRef.current = null;
+      rdtrPwjKtaLayerRef.current = null;
+      rdtrYiaLayerRef.current = null;
+      strukturRuangLayerRef.current = null;
+    };
   }, []);
 
   // Direct File Upload for Pola Ruang Sub-Layers JSON
@@ -1401,6 +1480,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
+        if (!isMapAlive(currentMap)) return;
         const parsed = JSON.parse(event.target?.result as string);
         const validFeatures = (parsed?.features || []).filter(
           (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
@@ -1426,7 +1506,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           setIsPolaRuangLoaded(true);
           setShowPolaRtrw(true);
           setPolaRuangFileName(file.name);
-          currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+          safeFitBounds(currentMap, layer.getBounds(), { padding: [30, 30] });
         } else if (subLayerKey === 'rdtr_pwj_kta') {
           if (rdtrPwjKtaLayerRef.current && currentMap.hasLayer(rdtrPwjKtaLayerRef.current)) {
             currentMap.removeLayer(rdtrPwjKtaLayerRef.current);
@@ -1441,7 +1521,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           setIsRdtrPwjKtaLoaded(true);
           setShowPolaRdtrPwjKta(true);
           setRdtrPwjKtaFileName(file.name);
-          currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+          safeFitBounds(currentMap, layer.getBounds(), { padding: [30, 30] });
         } else {
           if (rdtrYiaLayerRef.current && currentMap.hasLayer(rdtrYiaLayerRef.current)) {
             currentMap.removeLayer(rdtrYiaLayerRef.current);
@@ -1456,7 +1536,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           setIsRdtrYiaLoaded(true);
           setShowPolaRdtrYia(true);
           setRdtrYiaFileName(file.name);
-          currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+          safeFitBounds(currentMap, layer.getBounds(), { padding: [30, 30] });
         }
 
         if (strukturRuangLayerRef.current && currentMap.hasLayer(strukturRuangLayerRef.current)) {
@@ -1480,6 +1560,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const reader = new FileReader();
     reader.onload = (event) => {
       try {
+        if (!isMapAlive(currentMap)) return;
         const parsed = JSON.parse(event.target?.result as string);
         const validFeatures = (parsed?.features || []).filter(
           (f: any) => f && f.geometry && Array.isArray(f.geometry.coordinates) && f.geometry.coordinates.length > 0
@@ -1516,7 +1597,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         strukturRuangLayerRef.current = layer;
         layer.addTo(currentMap);
         layer.bringToFront();
-        currentMap.fitBounds(layer.getBounds(), { padding: [30, 30] });
+        safeFitBounds(currentMap, layer.getBounds(), { padding: [30, 30] });
         setStrukturRuangTotalFeatures(validFeatures.length);
         setIsStrukturRuangLoaded(true);
         setShowStrukturRuang(true);
@@ -1533,7 +1614,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const handleChangeBasemap = (type: 'osm' | 'satelit' | 'positron' | 'topo') => {
     setSelectedBasemap(type);
     soundEffects.playClick();
-    if (!mapInstanceRef.current) return;
+    if (!isMapAlive(mapInstanceRef.current)) return;
 
     if (tileLayerRef.current) {
       mapInstanceRef.current.removeLayer(tileLayerRef.current);
@@ -1661,7 +1742,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const handleFocusKecamatan = (codeName: string) => {
     setSelectedKecamatanName(codeName);
     soundEffects.playClick();
-    if (!mapInstanceRef.current) return;
+    if (!isMapAlive(mapInstanceRef.current)) return;
 
     const preset = findMatchingKecamatanPreset(codeName);
     mapInstanceRef.current.flyTo(preset.center, preset.zoom, { duration: 1.2 });
@@ -1671,13 +1752,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const handleResetHome = () => {
     soundEffects.playClick();
     setSelectedKecamatanName('');
-    if (!mapInstanceRef.current) return;
-    if (desaGeoJsonLayerRef.current && desaGeoJsonLayerRef.current.getLayers().length > 0) {
-      mapInstanceRef.current.fitBounds(desaGeoJsonLayerRef.current.getBounds(), {
+    if (!isMapAlive(mapInstanceRef.current)) return;
+    if (
+      desaGeoJsonLayerRef.current &&
+      desaGeoJsonLayerRef.current.getLayers().length > 0 &&
+      desaGeoJsonLayerRef.current.getBounds().isValid()
+    ) {
+      safeFitBounds(mapInstanceRef.current, desaGeoJsonLayerRef.current.getBounds(), {
         padding: [30, 30]
       });
     } else {
-      mapInstanceRef.current.fitBounds([[-7.91, 109.78], [-7.50, 110.16]], {
+      safeFitBounds(mapInstanceRef.current, [[-7.91, 109.78], [-7.50, 110.16]], {
         padding: [30, 30]
       });
     }
@@ -1686,7 +1771,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   // Geolocation
   const handleLocateUser = () => {
     soundEffects.playClick();
-    if (!mapInstanceRef.current) return;
+    if (!isMapAlive(mapInstanceRef.current)) return;
     mapInstanceRef.current.locate({ setView: true, maxZoom: 14 });
   };
 
@@ -1808,7 +1893,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     soundEffects.playClick();
 
     const map = mapInstanceRef.current;
-    if (!map) return;
+    if (!isMapAlive(map)) return;
 
     const { lat, lng } = parsed;
     const targetLatLng = L.latLng(lat, lng);
@@ -1951,7 +2036,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         const text = event.target?.result as string;
         const parsed = JSON.parse(text);
 
-        if (!mapInstanceRef.current) return;
+        if (!isMapAlive(mapInstanceRef.current)) return;
         const currentMap = mapInstanceRef.current;
 
         if (uploadedLayerRef.current && currentMap.hasLayer(uploadedLayerRef.current)) {
@@ -1968,7 +2053,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         }).addTo(currentMap);
 
         uploadedLayerRef.current = newLayer;
-        currentMap.fitBounds(newLayer.getBounds(), { padding: [40, 40] });
+        safeFitBounds(currentMap, newLayer.getBounds(), { padding: [40, 40] });
         setUploadError(null);
         setIsUploadModalOpen(false);
       } catch (err) {
@@ -2054,7 +2139,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               KABUPATEN PURWOREJO
             </span>
             <span className="text-[10px] font-medium text-slate-500 tracking-normal">
-              Provinsi Jawa Tengah &bull; RTRW 2021–2041
+              Provinsi Jawa Tengah &bull; Rencana Tata Ruang
             </span>
           </div>
         </div>
@@ -4252,24 +4337,18 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   DINAS PEKERJAAN UMUM DAN PENATAAN RUANG
                 </h4>
                 <p className="text-[10px] text-slate-500 font-sans mt-0.5">
-                  LEMBAR INFORMASI TATA RUANG (ITR) MANDIRI &bull; PERDA NO. 10 TAHUN 2021
+                  LEMBAR INFORMASI TATA RUANG (ITR) MANDIRI
                 </p>
               </div>
             </div>
 
             <div className="space-y-3 text-xs font-sans">
               <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 grid grid-cols-2 gap-2">
-                <div>
+                <div className="col-span-2">
                   <span className="text-[10px] text-slate-500 block">WILAYAH (DESA / KECAMATAN)</span>
                   <span className="font-bold text-slate-900">
                     {selectedItr.desaName ? `Desa ${selectedItr.desaName}, Kec. ` : ''}
                     {selectedItr.kecamatanName}
-                  </span>
-                </div>
-                <div>
-                  <span className="text-[10px] text-slate-500 block">KODE / LUAS</span>
-                  <span className="font-mono font-bold text-slate-900">
-                    {selectedItr.kodeWilayah || '-'} ({selectedItr.luasKm2} km²)
                   </span>
                 </div>
                 <div className="col-span-2">
