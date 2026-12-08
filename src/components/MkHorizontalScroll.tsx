@@ -218,52 +218,47 @@ export const MkHorizontalScroll: React.FC = () => {
         </div>
       </div>
 
-      {/* Iframe Modal for Layanan KKPR Berusaha */}
+      {/* Fullscreen Iframe Modal for Layanan KKPR Berusaha */}
       {isKkprBerusahaOpen && (
         <div
-          className="fixed inset-0 z-50 bg-[#24082C]/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-6"
-          onClick={() => setIsKkprBerusahaOpen(false)}
+          className="fixed inset-0 z-50 w-full h-[100dvh] bg-white flex flex-col overflow-hidden"
           role="dialog"
           aria-modal="true"
           aria-labelledby="kkpr-berusaha-modal-title"
         >
-          <div
-            className="bg-white border border-[#581C67]/20 rounded-2xl w-full max-w-5xl h-[90dvh] flex flex-col overflow-hidden shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="px-4 sm:px-6 py-3 sm:py-4 border-b border-[#581C67]/12 bg-[#FAF7FB] flex items-center justify-between gap-4 shrink-0">
-              <div className="min-w-0">
-                <h3
-                  id="kkpr-berusaha-modal-title"
-                  className="font-onest font-bold text-sm sm:text-lg text-[#2E0B38] truncate"
-                >
-                  Layanan KKPR Berusaha
-                </h3>
-                <p className="text-xs text-[#5E4766] truncate">
-                  Penjelasan Kesesuaian Kegiatan Pemanfaatan Ruang · Kabupaten Purworejo
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  soundEffects.playClick();
-                  setIsKkprBerusahaOpen(false);
-                }}
-                aria-label="Tutup penjelasan KKPR Berusaha"
-                className="inline-flex items-center gap-1.5 px-3 py-2 min-h-[40px] rounded-xl bg-[#F3ECF6] hover:bg-[#E7DCEF] text-[#2E0B38] text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+          <div className="px-4 sm:px-6 py-2.5 sm:py-3 border-b border-[#581C67]/12 bg-[#FAF7FB] flex items-center justify-between gap-4 shrink-0">
+            <div className="min-w-0">
+              <h3
+                id="kkpr-berusaha-modal-title"
+                className="font-onest font-bold text-sm sm:text-base text-[#2E0B38] truncate"
               >
-                <X className="w-4 h-4" />
-                <span>Tutup</span>
-              </button>
+                Layanan KKPR Berusaha
+              </h3>
+              <p className="text-[11px] sm:text-xs text-[#5E4766] truncate">
+                Penjelasan Kesesuaian Kegiatan Pemanfaatan Ruang · Kabupaten Purworejo
+              </p>
             </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEffects.playClick();
+                setIsKkprBerusahaOpen(false);
+              }}
+              aria-label="Tutup penjelasan KKPR Berusaha"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[38px] rounded-xl bg-[#F3ECF6] hover:bg-[#E7DCEF] text-[#2E0B38] text-xs font-semibold cursor-pointer shrink-0 transition-colors"
+            >
+              <X className="w-4 h-4" />
+              <span>Tutup</span>
+            </button>
+          </div>
 
-            <div className="flex-1 w-full bg-white overflow-hidden">
-              <iframe
-                src={KKPR_BERUSAHA_HTML_SRC}
-                title="Penjelasan Layanan KKPR Berusaha"
-                className="w-full h-full border-0 bg-white"
-              />
-            </div>
+          <div className="flex-1 w-full bg-white overflow-hidden">
+            <iframe
+              src={KKPR_BERUSAHA_HTML_SRC}
+              title="Penjelasan Layanan KKPR Berusaha"
+              allowFullScreen
+              className="w-full h-full border-0 bg-white"
+            />
           </div>
         </div>
       )}
