@@ -342,9 +342,9 @@
           var status = state.modal.status;
           var zonaObj = data.zona.find(function (z) { return z.kode === zonaCode; });
           var parts = status && status !== '-' ? status.split(',').map(function (s) { return s.trim(); }).filter(Boolean) : [];
-          return '<div class="modal-backdrop" data-close-modal="1"><div class="modal-box" onclick="event.stopPropagation()">' +
+          return '<div class="modal-backdrop" data-close-modal="1"><div class="modal-box">' +
             '<div class="modal-head"><div><span class="badge badge-i">Detail Ketentuan ITBX</span><h3 style="margin:8px 0 0;font-size:17px;">' + esc(item.kegiatan) + '</h3></div>' +
-            '<button class="modal-close" data-close-modal="1">&times;</button></div>' +
+            '<button type="button" class="modal-close" data-close-modal="1" aria-label="Tutup">&times;</button></div>' +
             '<div class="modal-kv">' +
               '<div class="modal-kv-row"><span style="color:#64748b;">Zona</span><strong>' + esc(zonaObj ? zonaObj.subzona : '') + ' (' + esc(zonaCode) + ')</strong></div>' +
               '<div class="modal-kv-row"><span style="color:#64748b;">Kategori Zona</span><strong>' + esc(zonaObj ? zonaObj.zona : '') + '</strong></div>' +
@@ -355,16 +355,16 @@
             (parts.length ? '<div class="modal-explain"><strong>Penjelasan Arti Kode:</strong><ul style="margin:6px 0 0;padding-left:18px;">' +
               parts.map(function (c) { return '<li><b>' + esc(c) + '</b>: ' + esc(data.keterangan[c] || 'Ketentuan khusus') + '</li>'; }).join('') +
             '</ul></div>' : '') +
-            '<div class="modal-foot"><button class="btn-dark" data-close-modal="1">Tutup</button></div></div></div>';
+            '<div class="modal-foot"><button type="button" class="btn-dark" data-close-modal="1">Tutup</button></div></div></div>';
         }
         if (state.modal.type === 'activity') {
           var act = state.modal.kegiatan;
-          return '<div class="modal-backdrop" data-close-modal="1"><div class="modal-box wide" onclick="event.stopPropagation()">' +
+          return '<div class="modal-backdrop" data-close-modal="1"><div class="modal-box wide">' +
             '<div class="modal-head" style="border-bottom:1px solid #e2e8f0;padding-bottom:12px;"><div>' +
               '<span class="kat-pill kat-berusaha">' + esc(act.kategori) + ' &bull; ' + esc(act.kelompok) + '</span>' +
               '<h3 style="margin:8px 0 4px;font-size:18px;">' + esc(act.kegiatan) + '</h3>' +
               '<div style="font-size:12px;color:#64748b;">Nomor Urut: #' + esc(act.no) + ' | KBLI: ' + esc(act.kbli['5_digit'] || act.kbli['4_digit'] || act.kbli['3_digit'] || 'N/A') + '</div>' +
-            '</div><button class="modal-close" data-close-modal="1">&times;</button></div>' +
+            '</div><button type="button" class="modal-close" data-close-modal="1" aria-label="Tutup">&times;</button></div>' +
             '<div class="modal-scroll"><h4 style="margin:0 0 10px;font-size:14px;">Ketentuan di Seluruh Zona:</h4><div class="grid-3">' +
               data.zona.map(function (z) {
                 var st = act.ketentuan[z.kode] || '-';
@@ -374,20 +374,20 @@
                   badgeHtml(st) + '</div>';
               }).join('') +
             '</div></div>' +
-            '<div class="modal-foot"><button class="btn-dark" data-close-modal="1">Tutup</button></div></div></div>';
+            '<div class="modal-foot"><button type="button" class="btn-dark" data-close-modal="1">Tutup</button></div></div></div>';
         }
         if (state.modal.type === 'zone') {
           var z = state.modal.zona;
-          return '<div class="modal-backdrop" data-close-modal="1"><div class="modal-box" onclick="event.stopPropagation()">' +
+          return '<div class="modal-backdrop" data-close-modal="1"><div class="modal-box">' +
             '<div class="modal-head"><div><span class="badge badge-i">' + esc(z.kelompok) + '</span>' +
               '<h3 style="margin:8px 0 2px;font-size:18px;">Zona ' + esc(z.kode) + '</h3>' +
               '<div style="font-size:14px;font-weight:600;color:#047857;">' + esc(z.subzona) + '</div></div>' +
-            '<button class="modal-close" data-close-modal="1">&times;</button></div>' +
+            '<button type="button" class="modal-close" data-close-modal="1" aria-label="Tutup">&times;</button></div>' +
             '<div class="modal-kv">' +
               '<div class="modal-kv-row"><span style="color:#64748b;">Klasifikasi Zona</span><strong>' + esc(z.zona) + '</strong></div>' +
               '<div class="modal-kv-row"><span style="color:#64748b;">Nomor Kolom Matriks</span><strong>Kolom #' + esc(z.kolom) + '</strong></div>' +
             '</div>' +
-            '<div class="modal-foot"><button class="btn-dark" data-close-modal="1">Tutup</button></div></div></div>';
+            '<div class="modal-foot"><button type="button" class="btn-dark" data-close-modal="1">Tutup</button></div></div></div>';
         }
         return '';
       }
@@ -634,9 +634,12 @@
           exportCSV(data, getFilteredKegiatan(data));
           return;
         }
-        if (target.closest('[data-close-modal]')) {
+        if (target.closest('button[data-close-modal]') || target.classList.contains('modal-backdrop')) {
           state.modal = null;
           renderApp();
+          return;
+        }
+        if (target.closest('.modal-box')) {
           return;
         }
         var dataNow = state.datasetType ? DATASETS[state.datasetType] : null;
@@ -676,6 +679,12 @@
       });
 
       window.addEventListener('resize', syncStickyHeaderOffset);
+      document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape' && state.modal) {
+          state.modal = null;
+          renderApp();
+        }
+      });
       renderApp();
     })();
   </script>
