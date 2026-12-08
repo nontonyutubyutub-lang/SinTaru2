@@ -26,7 +26,7 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
           onClick={() => soundEffects.playClick()}
           className="font-onest font-black text-lg sm:text-2xl tracking-tight text-[#2E0B38] whitespace-nowrap shrink-0"
         >
-          <span className="text-[#15803D] mr-1">/</span>SinTaru
+          <span className="text-[#15803D]">/</span>Sintaru
           <span className="font-normal text-[#5E4766]">.purworejo</span>
         </a>
 
@@ -62,18 +62,6 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              soundEffects.playClick();
-              onOpenKkprCalc();
-            }}
-            className="px-3 sm:px-4 py-2 min-h-[40px] sm:min-h-0 rounded-lg border border-[#581C67]/25 hover:border-[#581C67] bg-white hover:bg-[#F3ECF6] text-[#2E0B38] font-semibold text-xs sm:text-sm transition-colors cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <span className="sm:hidden">Simulasi</span>
-            <span className="hidden sm:inline">Simulasi Intensitas Bangunan</span>
-          </button>
-
           <button
             type="button"
             onClick={() => {
@@ -216,6 +204,8 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
                 />
                 <div className="text-white">
                   <p className="font-onest font-bold text-sm leading-tight">
+                    Dinas Pekerjaan Umum dan Penataan Ruang
+                    <br />
                     Kabupaten Purworejo
                   </p>
                   <p className="text-xs text-[#D8C7DE] mt-0.5">
@@ -261,7 +251,7 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
               Uji Kaveling &amp; Cetak ITR
             </p>
             <p className="text-xs text-[#5E4766] mt-0.5">
-              Perhitungan intensitas KDB, KLB, KDH, dan GSB sesuai zona lokasi.
+              Perhitungan intensitas KDB, KLB, KDH.
             </p>
           </div>
         </div>

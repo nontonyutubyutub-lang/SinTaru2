@@ -66,7 +66,8 @@ import {
   FolderTree,
   Sparkles,
   LocateFixed,
-  Info
+  Info,
+  ExternalLink
 } from 'lucide-react';
 
 interface CekItrPageProps {
@@ -2640,7 +2641,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                         </span>
                       </div>
 
-                      <div className="mt-2.5 pt-2 border-t border-slate-200/80 text-[11px] font-mono text-slate-700 space-y-0.5">
+                      <div className="mt-2.5 pt-2 border-t border-slate-200/80 text-[11px] font-mono text-slate-700 space-y-1">
                         <div>
                           <strong className="font-sans text-slate-800">Titik Koordinat:</strong>{' '}
                           {Math.abs(selectedItr.lat)}&deg; {selectedItr.lat < 0 ? 'S' : 'N'}, {selectedItr.lng}&deg; E
@@ -2652,6 +2653,19 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                             {selectedItr.kecamatanName}
                           </div>
                         )}
+                        <div className="pt-1 font-sans">
+                          <a
+                            href={`https://www.google.com/maps/search/?api=1&query=${selectedItr.lat},${selectedItr.lng}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            onClick={() => soundEffects.playClick()}
+                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 font-bold text-[11px] transition-colors"
+                          >
+                            <MapPin className="w-3.5 h-3.5 shrink-0" />
+                            <span>Buka di Google Maps</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        </div>
                       </div>
                     </div>
                   </div>
