@@ -62,17 +62,6 @@ export const MkHorizontalScroll: React.FC = () => {
                 Layanan informasi dan pendaftaran Kesesuaian Kegiatan Pemanfaatan Ruang (KKPR) Kabupaten Purworejo untuk mendukung kegiatan berusaha maupun non-berusaha secara tertib dan transparan.
               </p>
             </div>
-
-            <div className="pt-5 sm:pt-6 mt-5 sm:mt-6 border-t border-white/15">
-              <button
-                type="button"
-                onClick={handleOpenKkprBerusaha}
-                className="w-full py-3.5 px-5 min-h-[44px] rounded-xl bg-[#15803D] hover:bg-[#166534] text-white font-semibold text-sm flex items-center justify-between transition-colors cursor-pointer"
-              >
-                <span>Penjelasan KKPR Berusaha</span>
-                <ArrowRight className="w-4 h-4 shrink-0" />
-              </button>
-            </div>
           </div>
 
           {/* Card 1: Layanan KKPR Berusaha */}
