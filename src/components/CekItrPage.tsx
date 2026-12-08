@@ -397,7 +397,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const selectedDesaLayerRef = useRef<L.Path | null>(null);
   const desaLabelsLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const desaLabelEntriesRef = useRef<Array<{ name: string; latlng: L.LatLng; area: number; marker: L.Marker }>>([]);
-  const capitalsLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
 
   // Pola Ruang & Struktur Ruang Layer Refs
@@ -777,11 +776,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const desaLabelsGroup = L.layerGroup().addTo(map);
     desaLabelsLayerGroupRef.current = desaLabelsGroup;
 
-    // Capitals Layer Group
-    const capitalsGroup = L.layerGroup().addTo(map);
-    capitalsLayerGroupRef.current = capitalsGroup;
-    renderCapitalMarkers(capitalsGroup);
-
     // Load Official Purworejo Masking Polygon
     fetch('/bone_bolango_mask.geojson', { signal: abortController.signal })
       .then((res) => (res.ok && (res.headers.get('content-type') || '').includes('json') ? res.json() : null))
@@ -983,7 +977,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       selectedDesaLayerRef.current = null;
       desaLabelsLayerGroupRef.current = null;
       desaLabelEntriesRef.current = [];
-      capitalsLayerGroupRef.current = null;
       tileLayerRef.current = null;
       inspectionMarkerRef.current = null;
       measureLineRef.current = null;
@@ -1031,21 +1024,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       strukturRuangLayerRef.current.bringToFront();
     }
   }, [showAdministrasi, adminOpacity, showBatasDesa, showLabelDesa, isAdminLayersLoaded]);
-
-  // Update Capitals Visibility tied to Administrasi
-  useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!capitalsLayerGroupRef.current || !isMapAlive(map)) return;
-    if (showAdministrasi) {
-      if (!map.hasLayer(capitalsLayerGroupRef.current)) {
-        capitalsLayerGroupRef.current.addTo(map);
-      }
-    } else {
-      if (map.hasLayer(capitalsLayerGroupRef.current)) {
-        map.removeLayer(capitalsLayerGroupRef.current);
-      }
-    }
-  }, [showAdministrasi]);
 
   // Pola Ruang 3 Sub-Layers Visibility & Opacity Effect
   useEffect(() => {
@@ -1910,49 +1888,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     tileLayerRef.current = newTile;
   };
 
-  // Render Capital Markers (Bagian 2.B)
-  const renderCapitalMarkers = (layerGroup: L.LayerGroup) => {
-    layerGroup.clearLayers();
-
-    // Ibu Kota Kabupaten Purworejo: Simbol lingkaran dobel bersih tanpa panel label penutup
-    const regencyCapitalIcon = L.divIcon({
-      className: 'capital-kabupaten-marker',
-      html: `
-        <div style="position: relative; display: flex; align-items: center; justify-content: center; cursor: pointer;">
-          <div style="
-            width: 20px;
-            height: 20px;
-            border-radius: 50%;
-            border: 2px solid #000000;
-            background: #ffffff;
-            box-shadow: 0 2px 5px rgba(0,0,0,0.4);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-          ">
-            <div style="
-              width: 12px;
-              height: 12px;
-              border-radius: 50%;
-              border: 1.5px solid #000000;
-              display: flex;
-              align-items: center;
-              justify-content: center;
-            ">
-              <div style="width: 4px; height: 4px; border-radius: 50%; background: #000000;"></div>
-            </div>
-          </div>
-        </div>
-      `,
-      iconSize: [20, 20],
-      iconAnchor: [10, 10]
-    });
-
-    const purworejoMarker = L.marker([-7.7105, 110.0080], { icon: regencyCapitalIcon });
-    purworejoMarker.bindTooltip('<strong>Ibu Kota Kabupaten Purworejo</strong>', { sticky: true });
-    layerGroup.addLayer(purworejoMarker);
-  };
-
   // Administrasi layer clicks no longer open Panel Informasi Zonasi.
 
   const createPinIcon = (color: string) => {
@@ -2336,11 +2271,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 WebGIS <span className="hidden sm:inline">Tata Ruang &bull; </span><span className="text-blue-600 font-extrabold">Purworejo</span>
               </h1>
               <span className="hidden sm:block text-[10px] text-slate-500 font-medium truncate">
-                {showPolaRuang
-                  ? 'Peta Pola Ruang & Administrasi'
-                  : showStrukturRuang
-                  ? 'Peta Struktur Ruang'
-                  : 'Peta Administrasi'} &bull; Perda No. 10 Tahun 2021
+                Peta Rencana Tata Ruang
               </span>
             </div>
           </div>
@@ -3056,7 +2987,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-blue-600"
                           title="Transparansi Layer"
                         />
-                        <span className="text-[10px] text-slate-500 font-mono">2 layer</span>
                       </div>
                     </div>
 
@@ -3075,7 +3005,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                             }}
                             className="w-3.5 h-3.5 rounded text-blue-600 cursor-pointer"
                           />
-                          <span>Batas administrasi desa (Putus-putus)</span>
+                          <span>Batas administrasi desa</span>
                         </label>
                         <span className="w-5 border-t-2 border-dashed border-yellow-400 shrink-0" aria-hidden="true" />
                       </div>
@@ -3092,7 +3022,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                             }}
                             className="w-3.5 h-3.5 rounded text-blue-600 cursor-pointer"
                           />
-                          <span>Label nama desa (Mask Halo)</span>
+                          <span>Label nama desa</span>
                         </label>
                         <span
                           className="text-[10px] font-bold text-slate-900 px-1 rounded bg-slate-200/70 shrink-0"
@@ -3137,19 +3067,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-emerald-600"
                           title="Transparansi Layer Pola Ruang"
                         />
-                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                          isPolaRuangLoaded || isRdtrPwjKtaLoaded || isRdtrYiaLoaded
-                            ? showPolaRuang
-                              ? 'bg-emerald-100 text-emerald-700'
-                              : 'bg-slate-200 text-slate-700'
-                            : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {isPolaRuangLoaded || isRdtrPwjKtaLoaded || isRdtrYiaLoaded
-                            ? showPolaRuang
-                              ? '3 Sub-Layer'
-                              : 'Siap'
-                            : 'Memuat GeoJSON'}
-                        </span>
                       </div>
                     </div>
 
@@ -3186,16 +3103,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                         </div>
                         <div className="pl-5 flex items-center justify-between gap-2">
                           <span className="text-[9.5px] text-slate-500 font-mono truncate">{polaRuangFileName}</span>
-                          <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-[9.5px] font-bold cursor-pointer transition-colors shrink-0">
-                            <UploadCloud className="w-2.5 h-2.5" />
-                            <span>{isPolaRuangLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
-                            <input
-                              type="file"
-                              accept=".json,.geojson"
-                              onChange={(e) => handleUploadPolaSubLayerFile('rtrw', e)}
-                              className="hidden"
-                            />
-                          </label>
                         </div>
                       </div>
 
@@ -3230,16 +3137,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                         </div>
                         <div className="pl-5 flex items-center justify-between gap-2">
                           <span className="text-[9.5px] text-slate-500 font-mono truncate">{rdtrPwjKtaFileName}</span>
-                          <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-teal-600 hover:bg-teal-700 text-white text-[9.5px] font-bold cursor-pointer transition-colors shrink-0">
-                            <UploadCloud className="w-2.5 h-2.5" />
-                            <span>{isRdtrPwjKtaLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
-                            <input
-                              type="file"
-                              accept=".json,.geojson"
-                              onChange={(e) => handleUploadPolaSubLayerFile('rdtr_pwj_kta', e)}
-                              className="hidden"
-                            />
-                          </label>
                         </div>
                       </div>
 
@@ -3276,16 +3173,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           <span className="text-[9.5px] text-slate-500 font-mono truncate">
                             {rdtrYiaFileName || 'RDTR_Border.json'}
                           </span>
-                          <label className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-cyan-600 hover:bg-cyan-700 text-white text-[9.5px] font-bold cursor-pointer transition-colors shrink-0">
-                            <UploadCloud className="w-2.5 h-2.5" />
-                            <span>{isRdtrYiaLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
-                            <input
-                              type="file"
-                              accept=".json,.geojson"
-                              onChange={(e) => handleUploadPolaSubLayerFile('rdtr_yia', e)}
-                              className="hidden"
-                            />
-                          </label>
                         </div>
                       </div>
                     </div>
@@ -3306,27 +3193,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                         />
                         <span>Struktur Ruang</span>
                       </label>
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="range"
-                          min="0.1"
-                          max="1"
-                          step="0.05"
-                          value={strukturRuangOpacity}
-                          onChange={(e) => setStrukturRuangOpacity(Number(e.target.value))}
-                          className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-indigo-600"
-                          title="Transparansi Layer Struktur Ruang"
-                        />
-                        <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded ${
-                          isStrukturRuangLoaded
-                            ? showStrukturRuang
-                              ? 'bg-indigo-100 text-indigo-700'
-                              : 'bg-slate-200 text-slate-700'
-                            : 'bg-amber-100 text-amber-700'
-                        }`}>
-                          {isStrukturRuangLoaded ? (showStrukturRuang ? 'Aktif' : 'Siap') : 'Memuat GeoJSON'}
-                        </span>
-                      </div>
                     </div>
 
                     {/* Sub-layers Struktur Ruang */}
@@ -3360,16 +3226,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                             ? `${strukturRuangFileName}${strukturRuangTotalFeatures ? ` (${strukturRuangTotalFeatures} segmen)` : ''}`
                             : 'struktur_ruang.json'}
                         </span>
-                        <label className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold cursor-pointer transition-colors shadow-2xs">
-                          <UploadCloud className="w-3 h-3" />
-                          <span>{isStrukturRuangLoaded ? 'Ganti JSON' : 'Pilih JSON'}</span>
-                          <input
-                            type="file"
-                            accept=".json,.geojson"
-                            onChange={handleUploadStrukturRuangFile}
-                            className="hidden"
-                          />
-                        </label>
                       </div>
                     </div>
                   </div>
@@ -4443,7 +4299,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
             {/* Drawer Footer */}
             <div className="p-3.5 bg-slate-50 border-t border-slate-200 text-[10px] text-slate-500 flex items-center justify-between">
-              <span>Simtaru Purworejo</span>
+              <span>Sintaru Purworejo</span>
               <span className="font-mono text-blue-600 font-bold">WGS 84 / UTM 49S</span>
             </div>
           </aside>
