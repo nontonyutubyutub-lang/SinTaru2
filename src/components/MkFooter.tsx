@@ -18,7 +18,7 @@ export const MkFooter: React.FC<MkFooterProps> = ({ onOpenKkprCalc, onOpenCekItr
       <div className="max-w-7xl mx-auto">
         <div className="border-b border-white/15 pb-8 sm:pb-10 mb-8 sm:mb-10 flex flex-col sm:flex-row sm:items-end justify-between gap-3 sm:gap-4">
           <div className="font-onest font-black text-3xl sm:text-6xl leading-none text-white tracking-tight">
-            SinTaru Purworejo
+            Sintaru Purworejo
           </div>
           <p className="text-xs sm:text-sm text-[#D8C7DE]">
             Sistem Informasi Tata Ruang Kabupaten Purworejo
@@ -126,7 +126,7 @@ export const MkFooter: React.FC<MkFooterProps> = ({ onOpenKkprCalc, onOpenCekItr
           <div className="md:col-span-4 bg-white/5 border border-white/12 rounded-2xl p-5 sm:p-7 flex flex-col justify-between">
             <div>
               <p className="font-onest font-bold text-lg text-white mb-2">
-                SinTaru Kab. Purworejo
+                Sintaru
               </p>
               <p className="text-xs sm:text-sm text-[#D8C7DE] leading-relaxed mb-6">
                 Platform informasi geospasial satu pintu untuk pengecekan Informasi Tata Ruang (ITR) serta acuan Kesesuaian Kegiatan Pemanfaatan Ruang (KKPR) di Kabupaten Purworejo.

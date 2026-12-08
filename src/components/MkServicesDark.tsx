@@ -49,7 +49,7 @@ export const MkServicesDark: React.FC<MkServicesDarkProps> = ({
             Layanan Informasi Spasial
           </p>
           <h2 className="font-onest font-bold text-2xl sm:text-5xl text-white leading-tight max-w-3xl [text-wrap:balance]">
-            Pilar layanan tata ruang{' '}
+            Pilar layanan informasi tata ruang{' '}
             <span className="font-spectral italic font-normal text-[#4ADE80]">Kabupaten Purworejo</span>
           </h2>
         </div>
