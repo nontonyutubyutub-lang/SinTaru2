@@ -399,6 +399,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const uploadedLayerRef = useRef<L.GeoJSON | null>(null);
 
   const desaGeoJsonLayerRef = useRef<L.GeoJSON | null>(null);
+  const selectedDesaLayerRef = useRef<L.Path | null>(null);
+  const desaLabelsLayerGroupRef = useRef<L.LayerGroup | null>(null);
+  const desaLabelEntriesRef = useRef<Array<{ name: string; latlng: L.LatLng; area: number; marker: L.Marker }>>([]);
   const capitalsLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
 
@@ -415,11 +418,22 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [mapTheme, setMapTheme] = useState<MapTheme>('administrasi');
   const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'positron' | 'topo'>('osm');
 
-  // Layer Controls State (Administrasi: Batas Desa)
+  // Layer Controls State (Administrasi: Batas Desa & Label Nama Desa)
   const [showAdministrasi, setShowAdministrasi] = useState<boolean>(true);
   const [adminOpacity, setAdminOpacity] = useState<number>(0.75);
   const [showBatasDesa, setShowBatasDesa] = useState<boolean>(true);
+  const [showLabelDesa, setShowLabelDesa] = useState<boolean>(true);
   const [isAdminLayersLoaded, setIsAdminLayersLoaded] = useState<boolean>(false);
+  const showAdministrasiRef = useRef<boolean>(true);
+  const showLabelDesaRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    showAdministrasiRef.current = showAdministrasi;
+  }, [showAdministrasi]);
+
+  useEffect(() => {
+    showLabelDesaRef.current = showLabelDesa;
+  }, [showLabelDesa]);
 
   // Pola Ruang Layer & 3 Sub-Layers State (nonaktif saat awal dibuka, hanya Layer Administrasi yang menyala)
   const [showPolaRuang, setShowPolaRuang] = useState<boolean>(false);
@@ -512,6 +526,201 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     };
   };
 
+  const clearSelectedDesaHighlight = () => {
+    if (selectedDesaLayerRef.current && desaGeoJsonLayerRef.current) {
+      try {
+        desaGeoJsonLayerRef.current.resetStyle(selectedDesaLayerRef.current);
+      } catch {
+        // Ignore if layer was removed
+      }
+    }
+    selectedDesaLayerRef.current = null;
+  };
+
+  const escapeHtml = (value: string): string =>
+    value
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+
+  const computeRingAreaAndCentroid = (ring: number[][]): { area: number; lng: number; lat: number } => {
+    if (!ring || ring.length < 3) return { area: 0, lng: 0, lat: 0 };
+    let twiceArea = 0;
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [x0, y0] = ring[j];
+      const [x1, y1] = ring[i];
+      const f = x0 * y1 - x1 * y0;
+      twiceArea += f;
+      cx += (x0 + x1) * f;
+      cy += (y0 + y1) * f;
+    }
+    if (Math.abs(twiceArea) < 1e-12) {
+      let sumX = 0;
+      let sumY = 0;
+      for (const [x, y] of ring) {
+        sumX += x;
+        sumY += y;
+      }
+      return { area: 0, lng: sumX / ring.length, lat: sumY / ring.length };
+    }
+    return {
+      area: Math.abs(twiceArea) / 2,
+      lng: cx / (3 * twiceArea),
+      lat: cy / (3 * twiceArea)
+    };
+  };
+
+  const getDesaLabelPoint = (feature: any): { lat: number; lng: number; area: number } | null => {
+    const geom = feature?.geometry;
+    if (!geom) return null;
+
+    let targetRings: number[][][] | null = null;
+    if (geom.type === 'Polygon' && Array.isArray(geom.coordinates) && geom.coordinates.length > 0) {
+      targetRings = geom.coordinates;
+    } else if (geom.type === 'MultiPolygon' && Array.isArray(geom.coordinates) && geom.coordinates.length > 0) {
+      let maxArea = -1;
+      for (const poly of geom.coordinates) {
+        if (!Array.isArray(poly) || !poly[0]) continue;
+        const { area } = computeRingAreaAndCentroid(poly[0]);
+        if (area > maxArea) {
+          maxArea = area;
+          targetRings = poly;
+        }
+      }
+    }
+
+    if (!targetRings || !targetRings[0] || targetRings[0].length === 0) return null;
+
+    const outerRing = targetRings[0];
+    const { area, lng, lat } = computeRingAreaAndCentroid(outerRing);
+
+    if (Number.isFinite(lat) && Number.isFinite(lng) && isPointInPolygonCoords(lng, lat, targetRings)) {
+      return { lat, lng, area };
+    }
+
+    let minLng = Infinity;
+    let maxLng = -Infinity;
+    let minLat = Infinity;
+    let maxLat = -Infinity;
+    for (const [x, y] of outerRing) {
+      if (x < minLng) minLng = x;
+      if (x > maxLng) maxLng = x;
+      if (y < minLat) minLat = y;
+      if (y > maxLat) maxLat = y;
+    }
+
+    const centerLng = (minLng + maxLng) / 2;
+    const centerLat = (minLat + maxLat) / 2;
+    let bestPoint: { lat: number; lng: number } | null = null;
+    let bestDist = Infinity;
+
+    for (let gx = 1; gx <= 5; gx++) {
+      for (let gy = 1; gy <= 5; gy++) {
+        const testLng = minLng + ((maxLng - minLng) * gx) / 6;
+        const testLat = minLat + ((maxLat - minLat) * gy) / 6;
+        if (isPointInPolygonCoords(testLng, testLat, targetRings)) {
+          const dist = Math.hypot(testLng - centerLng, testLat - centerLat);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestPoint = { lat: testLat, lng: testLng };
+          }
+        }
+      }
+    }
+
+    if (bestPoint) {
+      return { lat: bestPoint.lat, lng: bestPoint.lng, area };
+    }
+    return { lat: centerLat, lng: centerLng, area };
+  };
+
+  const syncDesaLabels = (map: L.Map | null | undefined) => {
+    const labelGroup = desaLabelsLayerGroupRef.current;
+    if (!labelGroup || !isMapAlive(map)) return;
+
+    const visible = showAdministrasiRef.current && showLabelDesaRef.current;
+    if (!visible) {
+      if (map.hasLayer(labelGroup)) {
+        map.removeLayer(labelGroup);
+      }
+      return;
+    }
+
+    if (!map.hasLayer(labelGroup)) {
+      labelGroup.addTo(map);
+    }
+
+    const zoom = map.getZoom();
+    const mapSize = map.getSize();
+    const entries = desaLabelEntriesRef.current;
+    if (!entries.length || mapSize.x === 0 || mapSize.y === 0) return;
+
+    const isZoomedIn = zoom >= 13;
+    const padX = zoom <= 10 ? 28 : zoom === 11 ? 18 : zoom === 12 ? 10 : 4;
+    const padY = zoom <= 10 ? 14 : zoom === 11 ? 10 : zoom === 12 ? 6 : 3;
+    const charWidth = isZoomedIn ? 6.8 : 6.1;
+    const estHeight = isZoomedIn ? 18 : 15;
+
+    const placedBoxes: Array<{ left: number; right: number; top: number; bottom: number }> = [];
+
+    for (const entry of entries) {
+      const pt = map.latLngToContainerPoint(entry.latlng);
+      const inView =
+        pt.x >= -70 &&
+        pt.x <= mapSize.x + 70 &&
+        pt.y >= -35 &&
+        pt.y <= mapSize.y + 35;
+
+      let shouldShow = false;
+      if (inView) {
+        const estWidth = Math.max(40, entry.name.length * charWidth + 10);
+        const halfW = estWidth / 2 + padX;
+        const halfH = estHeight / 2 + padY;
+        const left = pt.x - halfW;
+        const right = pt.x + halfW;
+        const top = pt.y - halfH;
+        const bottom = pt.y + halfH;
+
+        let overlaps = false;
+        for (let i = 0; i < placedBoxes.length; i++) {
+          const b = placedBoxes[i];
+          if (left < b.right && right > b.left && top < b.bottom && bottom > b.top) {
+            overlaps = true;
+            break;
+          }
+        }
+
+        if (!overlaps) {
+          placedBoxes.push({ left, right, top, bottom });
+          shouldShow = true;
+        }
+      }
+
+      const isAdded = labelGroup.hasLayer(entry.marker);
+      if (shouldShow) {
+        const el = entry.marker.getElement();
+        const span = el?.querySelector('.desa-label-halo');
+        if (span) {
+          span.classList.toggle('desa-label-halo--zoomed', isZoomedIn);
+        }
+        if (!isAdded) {
+          labelGroup.addLayer(entry.marker);
+          const addedEl = entry.marker.getElement();
+          const addedSpan = addedEl?.querySelector('.desa-label-halo');
+          if (addedSpan) {
+            addedSpan.classList.toggle('desa-label-halo--zoomed', isZoomedIn);
+          }
+        }
+      } else if (isAdded) {
+        labelGroup.removeLayer(entry.marker);
+      }
+    }
+  };
+
   const isMapAlive = (map: L.Map | null | undefined): map is L.Map => {
     if (!map || mapInstanceRef.current !== map) return false;
     const internal = map as unknown as { _mapPane?: HTMLElement; _container?: HTMLElement };
@@ -566,6 +775,14 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         lng: Number(e.latlng.lng.toFixed(5)),
       });
     });
+
+    // Dedicated Pane for Village Name Halo Labels (above polygons, below markers/popups, click-through)
+    const desaLabelPane = map.createPane('desaLabelPane');
+    desaLabelPane.style.zIndex = '460';
+    desaLabelPane.style.pointerEvents = 'none';
+
+    const desaLabelsGroup = L.layerGroup().addTo(map);
+    desaLabelsLayerGroupRef.current = desaLabelsGroup;
 
     // Capitals Layer Group
     const capitalsGroup = L.layerGroup().addTo(map);
@@ -624,6 +841,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         return;
       }
 
+      const labelEntries: Array<{ name: string; latlng: L.LatLng; area: number; marker: L.Marker }> = [];
+
       const desaLayer = L.geoJSON(desaData, {
         style: () => getDesaFeatureStyle(),
         onEachFeature: (feature, layer) => {
@@ -632,30 +851,50 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           const desaName = p.WADMKD ? String(p.WADMKD) : (p.WADMKK ? String(p.WADMKK) : '-');
           const kecName = p.WADMKC ? String(p.WADMKC) : admName;
 
+          if (desaName && desaName !== '-') {
+            const labelPt = getDesaLabelPoint(feature);
+            if (labelPt) {
+              const marker = L.marker([labelPt.lat, labelPt.lng], {
+                pane: 'desaLabelPane',
+                interactive: false,
+                keyboard: false,
+                icon: L.divIcon({
+                  className: 'desa-label-marker',
+                  html: `<span class="desa-label-halo">${escapeHtml(desaName)}</span>`,
+                  iconSize: [0, 0],
+                  iconAnchor: [0, 0]
+                })
+              });
+              labelEntries.push({
+                name: desaName,
+                latlng: L.latLng(labelPt.lat, labelPt.lng),
+                area: labelPt.area,
+                marker
+              });
+            }
+          }
+
           const desaPopupHtml = `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; padding: 3px 6px; color: #0f172a;">
-            <div style="font-size: 11.5px; font-weight: 800; color: #0f172a;">Desa ${desaName}</div>
-            <div style="font-size: 10.5px; color: #475569; margin-top: 1px;">Kec. ${kecName}</div>
+            <div style="font-size: 11.5px; font-weight: 800; color: #0f172a;">Desa ${escapeHtml(desaName)}</div>
+            <div style="font-size: 10.5px; color: #475569; margin-top: 1px;">Kec. ${escapeHtml(kecName)}</div>
           </div>`;
 
-          layer.bindTooltip(desaPopupHtml, { sticky: true });
-
           layer.on({
-            mouseover: (e) => {
-              const target = e.target;
-              target.setStyle({
-                weight: 2.2,
-                color: '#fde047',
-                dashArray: '5, 5',
-                fillOpacity: 0.14
-              });
-            },
-            mouseout: (e) => {
-              desaLayer.resetStyle(e.target);
-            },
             click: (e) => {
               if (!isMapAlive(map)) return;
               L.DomEvent.stopPropagation(e);
               soundEffects.playClick();
+
+              const target = e.target as L.Path;
+              clearSelectedDesaHighlight();
+              target.setStyle({
+                weight: 2.4,
+                color: '#fde047',
+                dashArray: '5, 5',
+                fillOpacity: 0.16
+              });
+              selectedDesaLayerRef.current = target;
+
               const targetLatLng = e.latlng || (layer as L.Polygon).getBounds().getCenter();
               setSelectedKecamatanName(kecName);
               setSelectedItr(null);
@@ -674,6 +913,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       });
 
       if (!isActive || !isMapAlive(map)) return;
+      labelEntries.sort((a, b) => b.area - a.area);
+      desaLabelEntriesRef.current = labelEntries;
+
       desaLayer.addTo(map);
       desaGeoJsonLayerRef.current = desaLayer;
       desaLayer.bringToFront();
@@ -684,6 +926,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       } else {
         safeFitBounds(map, purworejoBounds, { padding: [25, 25], animate: false });
       }
+      syncDesaLabels(map);
       setIsAdminLayersLoaded(true);
     };
 
@@ -693,14 +936,27 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       safeFitBounds(map, purworejoBounds, { padding: [25, 25], animate: false });
     });
 
-    // Map Click: Deselect inspection
+    const handleSyncLabels = () => {
+      if (isActive && isMapAlive(map)) {
+        syncDesaLabels(map);
+      }
+    };
+    map.on('zoomend', handleSyncLabels);
+    map.on('moveend', handleSyncLabels);
+    map.on('popupclose', () => {
+      clearSelectedDesaHighlight();
+    });
+
+    // Map Click: Deselect inspection & desa highlight
     map.on('click', () => {
+      clearSelectedDesaHighlight();
       setSelectedItr(null);
     });
 
     const handleMapResize = () => {
       if (isActive && isMapAlive(map)) {
         map.invalidateSize();
+        syncDesaLabels(map);
       }
     };
     window.addEventListener('resize', handleMapResize);
@@ -709,6 +965,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const timer = setTimeout(() => {
       if (isActive && isMapAlive(map)) {
         map.invalidateSize();
+        syncDesaLabels(map);
       }
     }, 200);
 
@@ -718,6 +975,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       clearTimeout(timer);
       window.removeEventListener('resize', handleMapResize);
       window.removeEventListener('orientationchange', handleMapResize);
+      map.off('zoomend', handleSyncLabels);
+      map.off('moveend', handleSyncLabels);
       try {
         map.stop();
         map.remove();
@@ -728,6 +987,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         mapInstanceRef.current = null;
       }
       desaGeoJsonLayerRef.current = null;
+      selectedDesaLayerRef.current = null;
+      desaLabelsLayerGroupRef.current = null;
+      desaLabelEntriesRef.current = [];
       capitalsLayerGroupRef.current = null;
       tileLayerRef.current = null;
       inspectionMarkerRef.current = null;
@@ -736,13 +998,14 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     };
   }, []);
 
-  // Update styles & visibility for Batas Administrasi Desa
+  // Update styles & visibility for Batas Administrasi Desa & Label Nama Desa
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!isMapAlive(map)) return;
 
     if (desaGeoJsonLayerRef.current) {
       if (!showAdministrasi || !showBatasDesa) {
+        clearSelectedDesaHighlight();
         if (map.hasLayer(desaGeoJsonLayerRef.current)) {
           map.removeLayer(desaGeoJsonLayerRef.current);
         }
@@ -756,6 +1019,12 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       }
     }
 
+    const labelPane = map.getPane('desaLabelPane');
+    if (labelPane) {
+      labelPane.style.opacity = String(Math.min(1, adminOpacity + 0.25));
+    }
+    syncDesaLabels(map);
+
     if (polaRuangLayerRef.current && map.hasLayer(polaRuangLayerRef.current)) {
       polaRuangLayerRef.current.bringToFront();
     }
@@ -768,7 +1037,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
       strukturRuangLayerRef.current.bringToFront();
     }
-  }, [mapTheme, showAdministrasi, adminOpacity, showBatasDesa, isAdminLayersLoaded]);
+  }, [mapTheme, showAdministrasi, adminOpacity, showBatasDesa, showLabelDesa, isAdminLayersLoaded]);
 
   // Update Capitals Visibility tied to Administrasi
   useEffect(() => {
@@ -2812,7 +3081,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                  ================================================================= */}
               {activeDrawer === 'layer' && (
                 <div className="space-y-4 text-xs font-sans">
-                  {/* Card 1: Administrasi (Batas Administrasi Desa) */}
+                  {/* Card 1: Administrasi (Batas Administrasi Desa & Label Nama Desa) */}
                   <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 space-y-3">
                     <div className="flex items-center justify-between">
                       <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-900 text-sm">
@@ -2822,8 +3091,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           onChange={(e) => {
                             const checked = e.target.checked;
                             setShowAdministrasi(checked);
-                            if (checked && !showBatasDesa) {
+                            if (checked && !showBatasDesa && !showLabelDesa) {
                               setShowBatasDesa(true);
+                              setShowLabelDesa(true);
                             }
                             soundEffects.playClick();
                           }}
@@ -2842,7 +3112,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-blue-600"
                           title="Transparansi Layer"
                         />
-                        <span className="text-[10px] text-slate-500 font-mono">1 layer</span>
+                        <span className="text-[10px] text-slate-500 font-mono">2 layer</span>
                       </div>
                     </div>
 
@@ -2859,11 +3129,34 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                               if (checked && !showAdministrasi) setShowAdministrasi(true);
                               soundEffects.playClick();
                             }}
-                            className="w-3.5 h-3.5 rounded text-blue-600"
+                            className="w-3.5 h-3.5 rounded text-blue-600 cursor-pointer"
                           />
                           <span>Batas administrasi desa (Putus-putus)</span>
                         </label>
                         <span className="w-5 border-t-2 border-dashed border-yellow-400 shrink-0" aria-hidden="true" />
+                      </div>
+                      <div className="flex items-center justify-between text-slate-700">
+                        <label className="flex items-center gap-2 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={showAdministrasi && showLabelDesa}
+                            onChange={(e) => {
+                              const checked = e.target.checked;
+                              setShowLabelDesa(checked);
+                              if (checked && !showAdministrasi) setShowAdministrasi(true);
+                              soundEffects.playClick();
+                            }}
+                            className="w-3.5 h-3.5 rounded text-blue-600 cursor-pointer"
+                          />
+                          <span>Label nama desa (Mask Halo)</span>
+                        </label>
+                        <span
+                          className="text-[10px] font-bold text-slate-900 px-1 rounded bg-slate-200/70 shrink-0"
+                          style={{ textShadow: '0 0 2px #fff, 0 0 4px #fff' }}
+                          aria-hidden="true"
+                        >
+                          Desa
+                        </span>
                       </div>
                     </div>
                   </div>
@@ -3254,6 +3547,15 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                               <line x1="0" y1="5" x2="36" y2="5" stroke="#eab308" strokeWidth="1.8" strokeDasharray="5, 5" />
                             </svg>
                             <span>Batas administrasi desa (Putus-putus)</span>
+                          </li>
+                          <li className="flex items-center gap-2.5">
+                            <span
+                              className="w-9 text-center text-[10px] font-bold text-slate-900 bg-slate-200/75 rounded px-1 py-0.5 shrink-0"
+                              style={{ textShadow: '-1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff' }}
+                            >
+                              Desa
+                            </span>
+                            <span>Label nama desa (Style Mask Halo)</span>
                           </li>
                         </ul>
                       </div>

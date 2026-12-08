@@ -202,3 +202,43 @@ body {
 .leaflet-popup-tip {
   background: #ffffff !important;
 }
+
+/* Cartographic Halo Mask Label for Nama Desa */
+.desa-label-marker {
+  pointer-events: none !important;
+  background: transparent !important;
+  border: none !important;
+}
+
+.desa-label-halo {
+  display: inline-block;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+  font-family: 'Onest', system-ui, -apple-system, sans-serif;
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.015em;
+  line-height: 1.1;
+  color: #0f172a;
+  text-align: center;
+  pointer-events: none !important;
+  user-select: none;
+  paint-order: stroke fill;
+  -webkit-text-stroke: 3.5px rgba(255, 255, 255, 0.97);
+  text-shadow:
+    -1.5px -1.5px 0 rgba(255, 255, 255, 0.97),
+     1.5px -1.5px 0 rgba(255, 255, 255, 0.97),
+    -1.5px  1.5px 0 rgba(255, 255, 255, 0.97),
+     1.5px  1.5px 0 rgba(255, 255, 255, 0.97),
+     0px   -1.5px 0 rgba(255, 255, 255, 0.97),
+     0px    1.5px 0 rgba(255, 255, 255, 0.97),
+    -1.5px  0px   0 rgba(255, 255, 255, 0.97),
+     1.5px  0px   0 rgba(255, 255, 255, 0.97),
+     0px    1px   3px rgba(15, 23, 42, 0.28);
+}
+
+.desa-label-halo--zoomed {
+  font-size: 11px;
+  -webkit-text-stroke: 4px rgba(255, 255, 255, 0.98);
+}
+
