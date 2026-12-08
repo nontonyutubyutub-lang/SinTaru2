@@ -1,10 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import {
-  KECAMATAN_BONE_BOLANGO,
-  KecamatanBoneBolango
-} from '../data/boneBolangoKecamatan';
 import { soundEffects } from '../utils/audio';
 import {
   AturanZonasiItem,
@@ -50,7 +46,6 @@ import {
   Eye,
   EyeOff,
   Navigation,
-  Map as MapIcon,
   Landmark,
   Trees,
   Network,
@@ -79,7 +74,7 @@ interface CekItrPageProps {
   onOpenKkprCalc: (zoneCode?: string, sourceLayer?: string, subZoneName?: string) => void;
 }
 
-export type DrawerTab = 'basemap' | 'legenda' | 'layer' | 'tematik';
+export type DrawerTab = 'basemap' | 'legenda' | 'layer';
 export type MapTheme = 'administrasi' | 'pola_ruang' | 'struktur_ruang';
 
 // Konfigurasi sumber <iframe> Ketentuan ITBX per sub-layer RDTR
@@ -415,7 +410,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab | null>(() =>
     typeof window !== 'undefined' && window.innerWidth >= 768 ? 'layer' : null
   );
-  const [mapTheme, setMapTheme] = useState<MapTheme>('administrasi');
   const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'positron' | 'topo'>('osm');
 
   // Layer Controls State (Administrasi: Batas Desa & Label Nama Desa)
@@ -1037,7 +1031,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
       strukturRuangLayerRef.current.bringToFront();
     }
-  }, [mapTheme, showAdministrasi, adminOpacity, showBatasDesa, showLabelDesa, isAdminLayersLoaded]);
+  }, [showAdministrasi, adminOpacity, showBatasDesa, showLabelDesa, isAdminLayersLoaded]);
 
   // Update Capitals Visibility tied to Administrasi
   useEffect(() => {
@@ -1958,37 +1952,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const purworejoMarker = L.marker([-7.7105, 110.0080], { icon: regencyCapitalIcon });
     purworejoMarker.bindTooltip('<strong>Ibu Kota Kabupaten Purworejo</strong>', { sticky: true });
     layerGroup.addLayer(purworejoMarker);
-
-    // Ibu Kota Kecamatan: Lingkaran tunggal dengan titik tengah
-    KECAMATAN_BONE_BOLANGO.forEach((kec) => {
-      if (kec.id === 'purworejo') return;
-
-      const subdistrictIcon = L.divIcon({
-        className: 'capital-kecamatan-marker',
-        html: `
-          <div style="
-            width: 15px;
-            height: 15px;
-            border-radius: 50%;
-            border: 1.8px solid #000000;
-            background: #ffffff;
-            box-shadow: 0 1px 4px rgba(0,0,0,0.3);
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            cursor: pointer;
-          ">
-            <div style="width: 4px; height: 4px; border-radius: 50%; background: #000000;"></div>
-          </div>
-        `,
-        iconSize: [16, 16],
-        iconAnchor: [8, 8]
-      });
-
-      const marker = L.marker(kec.center, { icon: subdistrictIcon });
-      marker.bindTooltip(`<span>Ibu Kota ${kec.name}</span>`, { sticky: true });
-      layerGroup.addLayer(marker);
-    });
   };
 
   // Administrasi layer clicks no longer open Panel Informasi Zonasi.
@@ -2374,9 +2337,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 WebGIS <span className="hidden sm:inline">Tata Ruang &bull; </span><span className="text-blue-600 font-extrabold">Purworejo</span>
               </h1>
               <span className="hidden sm:block text-[10px] text-slate-500 font-medium truncate">
-                {showPolaRuang || mapTheme === 'pola_ruang'
+                {showPolaRuang
                   ? 'Peta Pola Ruang & Administrasi'
-                  : mapTheme === 'struktur_ruang'
+                  : showStrukturRuang
                   ? 'Peta Struktur Ruang'
                   : 'Peta Administrasi'} &bull; Perda No. 10 Tahun 2021
               </span>
@@ -2570,7 +2533,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             </div>
             <div className="text-left">
               <div className="text-xs font-bold text-slate-900 group-hover:text-blue-600 transition-colors">
-                {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Coba Upload Spasial'}
+                {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Upload Polygon'}
               </div>
               <div className="text-[10px] text-slate-500 font-mono">
                 GeoJSON &bull; JSON WGS84
@@ -2597,7 +2560,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             D. CENTER-BOTTOM FLOATING CAPSULE DOCK (RESPONSIVE GRID ON PHONES)
            ----------------------------------------------------------------------- */}
         <div className="absolute bottom-3 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-5 z-20 pb-safe">
-          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl sm:rounded-full px-1.5 sm:px-2 py-1.5 shadow-xl grid grid-cols-4 sm:flex items-center gap-1 sm:gap-2">
+          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl sm:rounded-full px-1.5 sm:px-2 py-1.5 shadow-xl grid grid-cols-3 sm:flex items-center gap-1 sm:gap-2">
             {/* 1. Basemap */}
             <button
               onClick={() => {
@@ -2644,22 +2607,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             >
               <FolderTree className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
               <span>Layer</span>
-            </button>
-
-            {/* 4. Tematik */}
-            <button
-              onClick={() => {
-                soundEffects.playClick();
-                setActiveDrawer(activeDrawer === 'tematik' ? null : 'tematik');
-              }}
-              className={`px-1 sm:px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-full text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
-                activeDrawer === 'tematik'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <MapIcon className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
-              <span>Tematik</span>
             </button>
           </nav>
         </div>
@@ -3057,8 +3004,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   ? 'Layer'
                   : activeDrawer === 'legenda'
                   ? 'Legenda Resmi RTRW'
-                  : activeDrawer === 'tematik'
-                  ? 'Peta Tematik'
                   : 'Pilihan Basemap'}
               </h2>
               <button
@@ -3463,7 +3408,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                       </div>
                       <div className="min-w-0 flex-1">
                         <div className="text-xs font-bold text-slate-900 truncate">
-                          {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Upload Data Spasial (GeoJSON)'}
+                          {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Upload Polygon'}
                         </div>
                         <div className="text-[10px] text-slate-600 font-mono">
                           GeoJSON &bull; JSON WGS84
@@ -3573,13 +3518,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                               <circle cx="10" cy="10" r="2.2" fill="#000000" />
                             </svg>
                             <span>Ibu Kota Kabupaten (Purworejo - Lingkaran ganda)</span>
-                          </li>
-                          <li className="flex items-center gap-2.5">
-                            <svg className="w-5 h-5 shrink-0" viewBox="0 0 20 20">
-                              <circle cx="10" cy="10" r="6.5" fill="none" stroke="#000000" strokeWidth="1.5" />
-                              <circle cx="10" cy="10" r="2.2" fill="#000000" />
-                            </svg>
-                            <span>Ibu Kota Kecamatan (Lingkaran tunggal)</span>
                           </li>
                         </ul>
                       </div>
@@ -4452,97 +4390,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               )}
 
               {/* =================================================================
-                  TAB 3: TEMATIK (ADMINISTRASI, POLA RUANG, STRUKTUR RUANG)
-                 ================================================================= */}
-              {activeDrawer === 'tematik' && (
-                <div className="space-y-3 text-xs font-sans">
-                  {/* Theme 1: Administrasi */}
-                  <div
-                    onClick={() => {
-                      soundEffects.playClick();
-                      setMapTheme('administrasi');
-                      setShowPolaRuang(false);
-                      setActiveLegendSubtab('administrasi');
-                    }}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
-                      mapTheme === 'administrasi'
-                        ? 'bg-blue-50/80 border-blue-500 shadow-sm'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex items-center gap-2">
-                        <Landmark className="w-4 h-4 text-blue-600" />
-                        <h4 className="font-bold text-slate-900">Peta Administrasi 16 Kecamatan</h4>
-                      </div>
-                      {mapTheme === 'administrasi' && (
-                        <span className="w-2 h-2 rounded-full bg-blue-600"></span>
-                      )}
-                    </div>
-                    <p className="text-slate-600 text-[11px] leading-relaxed">
-                      Sesuai Perda No. 10/2021 dengan 16 warna pastel kecamatan resmi dan pusat kabupaten di Kecamatan Purworejo.
-                    </p>
-                  </div>
-
-                  {/* Theme 2: Pola Ruang */}
-                  <div
-                    onClick={() => {
-                      soundEffects.playClick();
-                      setMapTheme('pola_ruang');
-                      enablePolaRuangLayer();
-                      setActiveLegendSubtab('pola_ruang');
-                    }}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
-                      mapTheme === 'pola_ruang'
-                        ? 'bg-emerald-50/80 border-emerald-500 shadow-sm'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex items-center gap-2">
-                        <Trees className="w-4 h-4 text-emerald-600" />
-                        <h4 className="font-bold text-slate-900">Peta Pola Ruang (Lindung & KP2B)</h4>
-                      </div>
-                      {mapTheme === 'pola_ruang' && (
-                        <span className="w-2 h-2 rounded-full bg-emerald-600"></span>
-                      )}
-                    </div>
-                    <p className="text-slate-600 text-[11px] leading-relaxed">
-                      Menampilkan Kawasan Lindung Perbukitan Menoreh, Suaka Pesisir, Sempadan Bendungan Bener, dan KP2B ±29.273 Ha.
-                    </p>
-                  </div>
-
-                  {/* Theme 3: Struktur Ruang */}
-                  <div
-                    onClick={() => {
-                      soundEffects.playClick();
-                      setMapTheme('struktur_ruang');
-                      setShowStrukturRuang(true);
-                      setActiveLegendSubtab('struktur_ruang');
-                    }}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer ${
-                      mapTheme === 'struktur_ruang'
-                        ? 'bg-indigo-50/80 border-indigo-500 shadow-sm'
-                        : 'bg-white border-slate-200 hover:border-slate-300'
-                    }`}
-                  >
-                    <div className="flex items-center justify-between mb-1.5">
-                      <div className="flex items-center gap-2">
-                        <Network className="w-4 h-4 text-indigo-600" />
-                        <h4 className="font-bold text-slate-900">Peta Struktur Ruang</h4>
-                      </div>
-                      {mapTheme === 'struktur_ruang' && (
-                        <span className="w-2 h-2 rounded-full bg-indigo-600"></span>
-                      )}
-                    </div>
-                    <p className="text-slate-600 text-[11px] leading-relaxed">
-                      Hierarki sistem pusat permukiman (PKL Purworejo & Kutoarjo, PPK, PPL) dan sistem jaringan transportasi/energi wilayah.
-                    </p>
-                  </div>
-                </div>
-              )}
-
-              {/* =================================================================
                   TAB 4: BASEMAP (MATCHING REFERENCE IMAGE 1 & 2)
                  ================================================================= */}
               {activeDrawer === 'basemap' && (
@@ -4642,7 +4489,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                 <UploadCloud className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="font-bold text-base text-slate-900">Upload Data Spasial</h3>
+                <h3 className="font-bold text-base text-slate-900">Upload Polygon</h3>
                 <p className="text-xs text-slate-500">Tampilkan layer GeoJSON atau JSON WGS84 Anda di peta</p>
               </div>
             </div>
