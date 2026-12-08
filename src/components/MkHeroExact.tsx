@@ -32,18 +32,18 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
 
         <nav className="hidden md:flex items-center gap-7 text-sm font-medium text-[#5E4766]">
           <a
-            href="#pola-ruang"
+            href="#layanan-tata-ruang"
             onClick={() => soundEffects.playClick()}
             className="hover:text-[#2E0B38] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Pola Ruang
+            Layanan Tata Ruang
           </a>
           <a
             href="#layanan"
             onClick={() => soundEffects.playClick()}
             className="hover:text-[#2E0B38] hover:underline underline-offset-4 transition-colors whitespace-nowrap shrink-0"
           >
-            Layanan
+            Pilar Layanan
           </a>
           <a
             href="#regulasi"
@@ -96,14 +96,14 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
           className="md:hidden relative z-20 max-w-7xl w-full mx-auto mt-2 bg-white border border-[#581C67]/15 rounded-2xl p-3 shadow-sm flex flex-col gap-1"
         >
           <a
-            href="#pola-ruang"
+            href="#layanan-tata-ruang"
             onClick={() => {
               soundEffects.playClick();
               setMobileMenuOpen(false);
             }}
             className="px-3 py-2.5 rounded-xl text-sm font-semibold text-[#2E0B38] hover:bg-[#F3ECF6] transition-colors min-h-[44px] flex items-center"
           >
-            Pola Ruang
+            Layanan Tata Ruang
           </a>
           <a
             href="#layanan"
@@ -113,7 +113,7 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
             }}
             className="px-3 py-2.5 rounded-xl text-sm font-semibold text-[#2E0B38] hover:bg-[#F3ECF6] transition-colors min-h-[44px] flex items-center"
           >
-            Layanan
+            Pilar Layanan
           </a>
           <a
             href="#regulasi"

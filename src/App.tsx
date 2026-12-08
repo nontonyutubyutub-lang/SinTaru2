@@ -7,8 +7,7 @@ import { MkCta } from './components/MkCta';
 import { MkFooter } from './components/MkFooter';
 import { CekItrPage } from './components/CekItrPage';
 import { KkprCalculatorModal } from './components/KkprCalculatorModal';
-import { ZoneDetailModal } from './components/ZoneDetailModal';
-import { SpatialZone, ParcelInfo } from './types/spatial';
+import { ParcelInfo } from './types/spatial';
 
 export default function App() {
   const [currentView, setCurrentView] = useState<'home' | 'cek-itr'>(() => {
@@ -18,7 +17,6 @@ export default function App() {
     return 'home';
   });
 
-  const [selectedZone, setSelectedZone] = useState<SpatialZone | null>(null);
   const [isKkprOpen, setIsKkprOpen] = useState(false);
   const [prefillKkprZoneCode, setPrefillKkprZoneCode] = useState<string | undefined>(undefined);
   const [prefillKkprSourceLayer, setPrefillKkprSourceLayer] = useState<string | undefined>(undefined);
@@ -103,11 +101,8 @@ export default function App() {
         onOpenCekItr={handleOpenCekItr}
       />
 
-      {/* Pola Ruang Showcase (Single-page grid without horizontal scroll) */}
-      <MkHorizontalScroll
-        onSelectZone={(zone) => setSelectedZone(zone)}
-        onOpenKkprForZone={handleOpenKkprForZone}
-      />
+      {/* Layanan Tata Ruang (KKPR Berusaha & KKPR Non-Berusaha) */}
+      <MkHorizontalScroll />
 
       {/* Pilar Layanan Tata Ruang */}
       <MkServicesDark
@@ -131,11 +126,6 @@ export default function App() {
       />
 
       {/* Interactive Modals */}
-      <ZoneDetailModal
-        zone={selectedZone}
-        onClose={() => setSelectedZone(null)}
-        onOpenKkpr={handleOpenKkprForZone}
-      />
 
       <KkprCalculatorModal
         isOpen={isKkprOpen}

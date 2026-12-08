@@ -49,8 +49,8 @@ export const MkFooter: React.FC<MkFooterProps> = ({ onOpenKkprCalc, onOpenCekItr
                   </li>
                 )}
                 <li><a href="#mkh" className="hover:text-[#4ADE80] transition-colors inline-block py-0.5">Beranda</a></li>
-                <li><a href="#pola-ruang" className="hover:text-[#4ADE80] transition-colors inline-block py-0.5">Pola Ruang Wilayah</a></li>
-                <li><a href="#layanan" className="hover:text-[#4ADE80] transition-colors inline-block py-0.5">Layanan Tata Ruang</a></li>
+                <li><a href="#layanan-tata-ruang" className="hover:text-[#4ADE80] transition-colors inline-block py-0.5">Layanan Tata Ruang</a></li>
+                <li><a href="#layanan" className="hover:text-[#4ADE80] transition-colors inline-block py-0.5">Pilar Layanan</a></li>
                 <li><a href="#regulasi" className="hover:text-[#4ADE80] transition-colors inline-block py-0.5">Dasar Regulasi</a></li>
               </ul>
             </div>
