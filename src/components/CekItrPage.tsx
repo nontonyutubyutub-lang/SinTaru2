@@ -456,7 +456,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [strukturRuangTotalFeatures, setStrukturRuangTotalFeatures] = useState<number>(0);
   const [strukturRuangSearch, setStrukturRuangSearch] = useState<string>('');
 
-  const [showIzinOnline, setShowIzinOnline] = useState<boolean>(true);
   const [activeLegendSubtab, setActiveLegendSubtab] = useState<'administrasi' | 'pola_ruang' | 'struktur_ruang'>('administrasi');
 
   // Measure / Tool Mode
@@ -3375,47 +3374,28 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Card 3: PERIZINAN (Image 2) */}
-                  <div className="pt-2">
-                    <span className="text-[10px] font-black uppercase tracking-wider text-slate-400 block mb-2 px-1">
-                      PERIZINAN & LAYANAN SPASIAL
-                    </span>
-                    <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between gap-2">
-                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-slate-800">
-                        <input
-                          type="checkbox"
-                          checked={showIzinOnline}
-                          onChange={(e) => setShowIzinOnline(e.target.checked)}
-                          className="w-4 h-4 rounded text-emerald-600 shrink-0"
-                        />
-                        <span>Pengecekan ITR & KKPR Mandiri</span>
-                      </label>
-                      <span className="text-[10px] text-slate-500 font-mono shrink-0">Real-time</span>
+                  {/* Akses Upload Spasial khusus tampilan ponsel */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEffects.playClick();
+                      setUploadError(null);
+                      setIsUploadModalOpen(true);
+                    }}
+                    className="sm:hidden w-full bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-2xl p-3 flex items-center gap-3 cursor-pointer transition-colors text-left"
+                  >
+                    <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
+                      <UploadCloud className="w-4 h-4" />
                     </div>
-
-                    {/* Akses Upload Spasial khusus tampilan ponsel */}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        soundEffects.playClick();
-                        setUploadError(null);
-                        setIsUploadModalOpen(true);
-                      }}
-                      className="sm:hidden mt-3 w-full bg-blue-50 hover:bg-blue-100 border border-blue-200 rounded-2xl p-3 flex items-center gap-3 cursor-pointer transition-colors text-left"
-                    >
-                      <div className="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center shrink-0">
-                        <UploadCloud className="w-4 h-4" />
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-slate-900 truncate">
+                        {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Upload Polygon'}
                       </div>
-                      <div className="min-w-0 flex-1">
-                        <div className="text-xs font-bold text-slate-900 truncate">
-                          {uploadedFileName ? `Aktif: ${uploadedFileName}` : 'Upload Polygon'}
-                        </div>
-                        <div className="text-[10px] text-slate-600 font-mono">
-                          GeoJSON &bull; JSON WGS84
-                        </div>
+                      <div className="text-[10px] text-slate-600 font-mono">
+                        GeoJSON &bull; JSON WGS84
                       </div>
-                    </button>
-                  </div>
+                    </div>
+                  </button>
                 </div>
               )}
 

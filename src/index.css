@@ -136,6 +136,15 @@ body {
   outline: none;
 }
 
+.leaflet-container .leaflet-interactive:focus,
+.leaflet-container .leaflet-interactive:focus-visible,
+.leaflet-container path:focus,
+.leaflet-container path:focus-visible,
+.leaflet-container .leaflet-marker-icon:focus,
+.leaflet-container .leaflet-marker-icon:focus-visible {
+  outline: none !important;
+}
+
 .leaflet-tile {
   filter: contrast(1.05) brightness(0.98);
 }
