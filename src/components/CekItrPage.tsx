@@ -405,6 +405,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const rdtrPwjKtaLayerRef = useRef<L.GeoJSON | null>(null);
   const rdtrYiaLayerRef = useRef<L.GeoJSON | null>(null);
   const strukturRuangLayerRef = useRef<L.GeoJSON | null>(null);
+  const strukturPerkotaanLayerRef = useRef<L.GeoJSON | null>(null);
 
   // UI State matching Modern GIS Portal Reference
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab | null>(() =>
@@ -448,12 +449,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [selectedPolaCodeFilter, setSelectedPolaCodeFilter] = useState<string | null>(null);
   const [polaRuangCounts, setPolaRuangCounts] = useState<Record<string, number>>({});
 
-  // Struktur Ruang Layer State (auto-loaded from /struktur_ruang.json, nonaktif saat awal dibuka)
+  // Struktur Ruang Layer & 2 Sub-Layers State (auto-loaded from /struktur_ruang.json & /STRUKTUR_PERKOTAAN.json, nonaktif saat awal dibuka)
   const [showStrukturRuang, setShowStrukturRuang] = useState<boolean>(false);
+  const [showStrukturTransportasi, setShowStrukturTransportasi] = useState<boolean>(false);
+  const [showStrukturPerkotaan, setShowStrukturPerkotaan] = useState<boolean>(false);
   const [strukturRuangOpacity, setStrukturRuangOpacity] = useState<number>(0.9);
   const [isStrukturRuangLoaded, setIsStrukturRuangLoaded] = useState<boolean>(false);
   const [strukturRuangFileName, setStrukturRuangFileName] = useState<string>('struktur_ruang.json');
   const [strukturRuangTotalFeatures, setStrukturRuangTotalFeatures] = useState<number>(0);
+  const [isStrukturPerkotaanLoaded, setIsStrukturPerkotaanLoaded] = useState<boolean>(false);
+  const [strukturPerkotaanFileName, setStrukturPerkotaanFileName] = useState<string>('STRUKTUR_PERKOTAAN.json');
+  const [strukturPerkotaanTotalFeatures, setStrukturPerkotaanTotalFeatures] = useState<number>(0);
   const [strukturRuangSearch, setStrukturRuangSearch] = useState<string>('');
 
   const [activeLegendSubtab, setActiveLegendSubtab] = useState<'administrasi' | 'pola_ruang' | 'struktur_ruang'>('administrasi');
@@ -1024,6 +1030,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
       strukturRuangLayerRef.current.bringToFront();
     }
+    if (strukturPerkotaanLayerRef.current && map.hasLayer(strukturPerkotaanLayerRef.current)) {
+      strukturPerkotaanLayerRef.current.bringToFront();
+    }
   }, [showAdministrasi, adminOpacity, showBatasDesa, showLabelDesa, isAdminLayersLoaded]);
 
   // Pola Ruang 3 Sub-Layers Visibility & Opacity Effect
@@ -1055,6 +1064,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
       strukturRuangLayerRef.current.bringToFront();
     }
+    if (strukturPerkotaanLayerRef.current && map.hasLayer(strukturPerkotaanLayerRef.current)) {
+      strukturPerkotaanLayerRef.current.bringToFront();
+    }
   }, [
     showPolaRuang,
     showPolaRtrw,
@@ -1067,27 +1079,43 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     isRdtrYiaLoaded
   ]);
 
-  // Struktur Ruang Layer Visibility & Opacity Effect
+  // Struktur Ruang 2 Sub-Layers Visibility & Opacity Effect
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!isMapAlive(map)) return;
 
-    if (!showStrukturRuang) {
-      if (strukturRuangLayerRef.current && map.hasLayer(strukturRuangLayerRef.current)) {
-        map.removeLayer(strukturRuangLayerRef.current);
-      }
-    } else {
-      if (strukturRuangLayerRef.current) {
-        if (!map.hasLayer(strukturRuangLayerRef.current)) {
-          strukturRuangLayerRef.current.addTo(map);
+    const syncStrukturSubLayer = (layer: L.GeoJSON | null, visible: boolean) => {
+      if (!layer) return;
+      if (!visible) {
+        if (map.hasLayer(layer)) {
+          map.removeLayer(layer);
+        }
+      } else {
+        if (!map.hasLayer(layer)) {
+          layer.addTo(map);
         }
         const styleFn = (feature: any) => getStrukturRuangFeatureStyle(feature);
-        strukturRuangLayerRef.current.options.style = styleFn;
-        strukturRuangLayerRef.current.setStyle(styleFn);
-        strukturRuangLayerRef.current.bringToFront();
+        layer.options.style = styleFn;
+        layer.setStyle(styleFn);
+        layer.eachLayer((subLayer: any) => {
+          if (typeof subLayer.setOpacity === 'function') {
+            subLayer.setOpacity(strukturRuangOpacity);
+          }
+        });
+        layer.bringToFront();
       }
-    }
-  }, [showStrukturRuang, strukturRuangOpacity, isStrukturRuangLoaded]);
+    };
+
+    syncStrukturSubLayer(strukturRuangLayerRef.current, showStrukturRuang && showStrukturTransportasi);
+    syncStrukturSubLayer(strukturPerkotaanLayerRef.current, showStrukturRuang && showStrukturPerkotaan);
+  }, [
+    showStrukturRuang,
+    showStrukturTransportasi,
+    showStrukturPerkotaan,
+    strukturRuangOpacity,
+    isStrukturRuangLoaded,
+    isStrukturPerkotaanLoaded
+  ]);
 
   // Helper for Pola Ruang Polygons Style matching QGIS RTRW symbology (solid fill, no outline unless fallback/filtered)
   const getPolaRuangFeatureStyle = (feature: any, opacity: number): L.PathOptions => {
@@ -1227,11 +1255,11 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       const isPpk = name.includes('ppk') || name.includes('pelayanan kawasan');
       const color = isPkl ? '#EF4444' : isPpk ? '#3B82F6' : '#10B981';
       const label = isPkl ? 'PKL' : isPpk ? 'PPK' : 'PPL';
-      const coverage = isPkl
-        ? 'Perkotaan Purworejo & Perkotaan Kutoarjo'
+      const tooltipTitle = isPkl
+        ? 'Pusat Kegiatan Lokal (PKL)'
         : isPpk
-        ? 'Purwodadi, Grabag, Kemiri–Pituruh, Bruno, dan Bener'
-        : 'Butuh, Ngombol, Bagelen, Kaligesing, Gebang, & Banyuurip';
+        ? 'Pusat Pelayanan Kawasan (PPK)'
+        : 'Pusat Pelayanan Lingkungan (PPL)';
 
       const triangleIcon = L.divIcon({
         className: 'sr-triangle-marker',
@@ -1246,9 +1274,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       });
 
       return L.marker(latlng, { icon: triangleIcon }).bindTooltip(
-        `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; color: #0f172a; padding: 2px; min-width: 175px;">
-          <strong style="color: ${color}; font-size: 12px; font-weight: 800; display: block; margin-bottom: 2px;">[${label}] ${rawName}</strong>
-          <span style="font-size: 10px; color: #475569; line-height: 1.3; display: block;">${coverage}</span>
+        `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; color: #0f172a; padding: 2px;">
+          <strong style="color: ${color}; font-size: 12px; font-weight: 800; display: block;">${tooltipTitle}</strong>
         </div>`,
         { sticky: true }
       );
@@ -1669,6 +1696,65 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         console.warn('Struktur Ruang belum termuat:', err);
       });
 
+    fetchOptionalGeoJson('/STRUKTUR_PERKOTAAN.json')
+      .then((data) => {
+        if (!data || !isActive) return;
+        const validFeatures = (data.features || [])
+          .filter(
+            (f: any) =>
+              f &&
+              f.geometry &&
+              Array.isArray(f.geometry.coordinates) &&
+              f.geometry.coordinates.length >= 2
+          )
+          .map((f: any) => {
+            if (f.geometry.type === 'Point') {
+              return {
+                ...f,
+                geometry: {
+                  ...f.geometry,
+                  coordinates: [Number(f.geometry.coordinates[0]), Number(f.geometry.coordinates[1])]
+                }
+              };
+            }
+            return f;
+          });
+        if (validFeatures.length === 0) return;
+
+        const cleanData = { ...data, features: validFeatures };
+        if (strukturPerkotaanLayerRef.current && mapInstanceRef.current?.hasLayer(strukturPerkotaanLayerRef.current)) {
+          mapInstanceRef.current.removeLayer(strukturPerkotaanLayerRef.current);
+        }
+
+        const layer = L.geoJSON(cleanData, {
+          style: (feature) => getStrukturRuangFeatureStyle(feature),
+          pointToLayer: (feature, latlng) => getStrukturRuangPointMarker(feature, latlng),
+          onEachFeature: (feature, l) => {
+            if (l.getTooltip()) return;
+            const p = feature?.properties || {};
+            const name = p.NAMOBJ || p.NAMA_ || p.REMARK || 'Struktur Internal Perkotaan';
+            l.bindTooltip(
+              `<div style="font-family: system-ui, -apple-system, BlinkMacSystemFont, sans-serif; font-size: 11.5px; min-width: 175px; color: #0f172a; padding: 2px;">
+                <strong style="color: #0f172a; font-size: 12px; font-weight: 800; display: block; margin-bottom: 3px;">${name}</strong>
+                <div style="font-size: 10px; color: #475569; padding-top: 3px; border-top: 1px solid #f1f5f9;">
+                  Struktur Internal Perkotaan
+                </div>
+              </div>`,
+              { sticky: true }
+            );
+          }
+        });
+        if (!isActive) return;
+        strukturPerkotaanLayerRef.current = layer;
+        setStrukturPerkotaanTotalFeatures(validFeatures.length);
+        setIsStrukturPerkotaanLoaded(true);
+        setStrukturPerkotaanFileName('STRUKTUR_PERKOTAAN.json');
+      })
+      .catch((err) => {
+        if (err?.name === 'AbortError') return;
+        console.warn('Struktur Internal Perkotaan belum termuat:', err);
+      });
+
     fetch('/assets/aistudio/Ketentuan_Pemanfaatan_RTRW_0c266888.csv', { signal: abortController.signal })
       .then((res) => (res.ok ? res.text() : ''))
       .then((csvText) => {
@@ -1718,6 +1804,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       rdtrPwjKtaLayerRef.current = null;
       rdtrYiaLayerRef.current = null;
       strukturRuangLayerRef.current = null;
+      strukturPerkotaanLayerRef.current = null;
     };
   }, []);
 
@@ -1795,6 +1882,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         if (strukturRuangLayerRef.current && currentMap.hasLayer(strukturRuangLayerRef.current)) {
           strukturRuangLayerRef.current.bringToFront();
         }
+        if (strukturPerkotaanLayerRef.current && currentMap.hasLayer(strukturPerkotaanLayerRef.current)) {
+          strukturPerkotaanLayerRef.current.bringToFront();
+        }
         setShowPolaRuang(true);
         setUploadError(null);
       } catch (err) {
@@ -1854,6 +1944,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         setStrukturRuangTotalFeatures(validFeatures.length);
         setIsStrukturRuangLoaded(true);
         setShowStrukturRuang(true);
+        setShowStrukturTransportasi(true);
         setStrukturRuangFileName(file.name);
         setUploadError(null);
       } catch (err) {
@@ -3192,7 +3283,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                     </div>
                   </div>
 
-                  {/* Card 3: STRUKTUR RUANG (Di Bawah Pola Ruang) */}
+                  {/* Card 3: STRUKTUR RUANG (2 Sub-Layer) */}
                   <div className="bg-slate-50 rounded-2xl border border-slate-200 p-3.5 space-y-3">
                     <div className="flex items-center justify-between">
                       <label className="flex items-center gap-2 cursor-pointer font-bold text-slate-900 text-sm">
@@ -3200,46 +3291,112 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           type="checkbox"
                           checked={showStrukturRuang}
                           onChange={(e) => {
-                            setShowStrukturRuang(e.target.checked);
+                            const checked = e.target.checked;
+                            setShowStrukturRuang(checked);
+                            if (checked && !showStrukturTransportasi && !showStrukturPerkotaan) {
+                              setShowStrukturTransportasi(true);
+                              setShowStrukturPerkotaan(true);
+                            }
                             soundEffects.playClick();
                           }}
                           className="w-4 h-4 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer"
                         />
                         <span>Struktur Ruang</span>
                       </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="range"
+                          min="0.1"
+                          max="1"
+                          step="0.05"
+                          value={strukturRuangOpacity}
+                          onChange={(e) => setStrukturRuangOpacity(Number(e.target.value))}
+                          className="w-16 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-indigo-600"
+                          title="Transparansi Layer Struktur Ruang"
+                        />
+                      </div>
                     </div>
 
-                    {/* Sub-layers Struktur Ruang */}
-                    <div className="pl-6 space-y-2 pt-1 border-t border-slate-200/80 text-[11px] text-slate-700">
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="w-3 h-1 bg-[#dc2626] rounded-xs"></span>
-                          <span>Jaringan Jalan Arteri &amp; Kolektor</span>
+                    {/* 2 Sub-Layers Struktur Ruang */}
+                    <div className="pl-3 space-y-2 pt-2 border-t border-slate-200/80 text-[11px] text-slate-700">
+                      {/* Sub-layer 1: Struktur Jaringan Transportasi */}
+                      <div className="rounded-xl bg-white border border-slate-200/90 p-2 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={showStrukturRuang && showStrukturTransportasi}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setShowStrukturTransportasi(checked);
+                                if (checked && !showStrukturRuang) setShowStrukturRuang(true);
+                                soundEffects.playClick();
+                              }}
+                              className="w-3.5 h-3.5 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-semibold text-slate-800 leading-snug">
+                              1. Struktur Jaringan Transportasi
+                            </span>
+                          </label>
+                          <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                            isStrukturRuangLoaded
+                              ? showStrukturRuang && showStrukturTransportasi
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {isStrukturRuangLoaded ? `${strukturRuangTotalFeatures} segmen` : 'Memuat'}
+                          </span>
                         </div>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="w-3 h-0.5 bg-[#eab308]"></span>
-                          <span>Jalan Lokal, Lingkungan &amp; Khusus</span>
+                        <div className="pl-5 flex items-center justify-between gap-2">
+                          <span className="text-[9.5px] text-slate-500 font-mono truncate">{strukturRuangFileName}</span>
+                          <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+                            <span className="w-3 h-1 bg-[#dc2626] rounded-xs"></span>
+                            <span className="w-3 h-0.5 bg-[#eab308]"></span>
+                            <span className="w-3 h-0.5 border-t-2 border-dashed border-[#0f172a]"></span>
+                          </div>
                         </div>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="flex items-center gap-2">
-                          <span className="w-3 h-0.5 border-t-2 border-dashed border-[#0f172a]"></span>
-                          <span>Jalan Strategis &amp; Jalur Kereta Api Antarkota</span>
-                        </div>
-                        <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
                       </div>
 
-                      {/* File Upload Trigger for Struktur Ruang */}
-                      <div className="pt-1.5 flex items-center justify-between">
-                        <span className="text-[10px] text-slate-500 font-mono truncate max-w-[190px]">
-                          {isStrukturRuangLoaded
-                            ? `${strukturRuangFileName}${strukturRuangTotalFeatures ? ` (${strukturRuangTotalFeatures} segmen)` : ''}`
-                            : 'struktur_ruang.json'}
-                        </span>
+                      {/* Sub-layer 2: Struktur Internal Perkotaan */}
+                      <div className="rounded-xl bg-white border border-slate-200/90 p-2 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <label className="flex items-start gap-2 cursor-pointer flex-1 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={showStrukturRuang && showStrukturPerkotaan}
+                              onChange={(e) => {
+                                const checked = e.target.checked;
+                                setShowStrukturPerkotaan(checked);
+                                if (checked && !showStrukturRuang) setShowStrukturRuang(true);
+                                soundEffects.playClick();
+                              }}
+                              className="w-3.5 h-3.5 mt-0.5 rounded text-indigo-600 focus:ring-indigo-500 cursor-pointer shrink-0"
+                            />
+                            <span className="font-semibold text-slate-800 leading-snug">
+                              2. Struktur Internal Perkotaan
+                            </span>
+                          </label>
+                          <span className={`text-[9px] font-mono font-bold px-1.5 py-0.5 rounded shrink-0 ${
+                            isStrukturPerkotaanLoaded
+                              ? showStrukturRuang && showStrukturPerkotaan
+                                ? 'bg-indigo-100 text-indigo-700'
+                                : 'bg-slate-100 text-slate-500'
+                              : 'bg-amber-100 text-amber-700'
+                          }`}>
+                            {isStrukturPerkotaanLoaded ? `${strukturPerkotaanTotalFeatures} titik` : 'Memuat'}
+                          </span>
+                        </div>
+                        <div className="pl-5 flex items-center justify-between gap-2">
+                          <span className="text-[9.5px] text-slate-500 font-mono truncate">
+                            {strukturPerkotaanFileName}
+                          </span>
+                          <div className="flex items-center gap-1 shrink-0 text-[8.5px] font-bold" aria-hidden="true">
+                            <span className="text-[#EF4444]">▲ PKL</span>
+                            <span className="text-[#3B82F6]">▲ PPK</span>
+                            <span className="text-[#10B981]">▲ PPL</span>
+                          </div>
+                        </div>
                       </div>
                     </div>
                   </div>
@@ -4202,7 +4359,12 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                           <button
                             onClick={() => {
                               soundEffects.playClick();
-                              setShowStrukturRuang(!showStrukturRuang);
+                              const next = !showStrukturRuang;
+                              setShowStrukturRuang(next);
+                              if (next && !showStrukturTransportasi && !showStrukturPerkotaan) {
+                                setShowStrukturTransportasi(true);
+                                setShowStrukturPerkotaan(true);
+                              }
                             }}
                             className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs ${
                               showStrukturRuang
