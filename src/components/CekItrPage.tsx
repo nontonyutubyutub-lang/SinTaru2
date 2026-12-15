@@ -66,9 +66,16 @@ import {
   FolderTree,
   Sparkles,
   LocateFixed,
+  Loader2,
   Info,
   ExternalLink
 } from 'lucide-react';
+import { useUserLocation } from '../hooks/useUserLocation';
+import {
+  formatLocationAccuracy,
+  getLocationButtonAriaLabel,
+  isWithinPurworejoArea
+} from '../utils/userLocation';
 
 interface CekItrPageProps {
   onBackToHome: () => void;
@@ -2038,12 +2045,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     }
   };
 
-  // Geolocation
-  const handleLocateUser = () => {
-    soundEffects.playClick();
-    if (!isMapAlive(mapInstanceRef.current)) return;
-    mapInstanceRef.current.locate({ setView: true, maxZoom: 14 });
-  };
+  // Geolocation handled via useUserLocation (Google Maps style Blue Dot)
 
   // Parse Decimal or DMS coordinate query (e.g. "-7.7105, 110.0080" or "7°42'37.8\"S 110°00'28.8\"E")
   const parseCoordinateInput = (raw: string): { lat: number; lng: number } | null => {
@@ -2151,35 +2153,33 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     return matched;
   };
 
-  const handleSearchCoordinate = (e: React.FormEvent) => {
-    e.preventDefault();
-    const parsed = parseCoordinateInput(coordQuery);
-    if (!parsed) {
-      setCoordSearchError('Format koordinat tidak valid. Contoh: -7.7105, 110.0080');
-      return;
-    }
-
-    setCoordSearchError(null);
-    soundEffects.playClick();
-
+  const inspectCoordinateOnMap = (
+    lat: number,
+    lng: number,
+    options?: { autoEnablePolaRuang?: boolean }
+  ) => {
     const map = mapInstanceRef.current;
     if (!isMapAlive(map)) return;
 
-    const { lat, lng } = parsed;
+    const autoEnable = Boolean(options?.autoEnablePolaRuang);
+    if (autoEnable && !showPolaRuang) {
+      enablePolaRuangLayer();
+    }
+
     const targetLatLng = L.latLng(lat, lng);
     map.flyTo(targetLatLng, Math.max(map.getZoom(), 16), { duration: 0.9 });
 
     const matchedDesa = findFeatureAtCoordinate(desaGeoJsonLayerRef.current, lat, lng);
     const matchedRdtrYia =
-      showPolaRuang && showPolaRdtrYia
+      (autoEnable || (showPolaRuang && showPolaRdtrYia))
         ? findFeatureAtCoordinate(rdtrYiaLayerRef.current, lat, lng)
         : null;
     const matchedRdtrPwjKta =
-      !matchedRdtrYia && showPolaRuang && showPolaRdtrPwjKta
+      !matchedRdtrYia && (autoEnable || (showPolaRuang && showPolaRdtrPwjKta))
         ? findFeatureAtCoordinate(rdtrPwjKtaLayerRef.current, lat, lng)
         : null;
     const matchedRtrw =
-      !matchedRdtrYia && !matchedRdtrPwjKta && showPolaRuang && showPolaRtrw
+      !matchedRdtrYia && !matchedRdtrPwjKta && (autoEnable || (showPolaRuang && showPolaRtrw))
         ? findFeatureAtCoordinate(polaRuangLayerRef.current, lat, lng)
         : null;
     const matchedPola = matchedRdtrYia || matchedRdtrPwjKta || matchedRtrw;
@@ -2292,6 +2292,36 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       .openPopup();
     inspectionMarkerRef.current = marker;
   };
+
+  const handleSearchCoordinate = (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = parseCoordinateInput(coordQuery);
+    if (!parsed) {
+      setCoordSearchError('Format koordinat tidak valid. Contoh: -7.7105, 110.0080');
+      return;
+    }
+
+    setCoordSearchError(null);
+    soundEffects.playClick();
+    inspectCoordinateOnMap(parsed.lat, parsed.lng);
+  };
+
+  const {
+    status: userLocationStatus,
+    location: userLocation,
+    errorMessage: userLocationError,
+    handleLocationButtonClick,
+    recenterToUser,
+    stopTracking: stopUserLocationTracking,
+    startTracking: startUserLocationTracking,
+    dismissError: dismissUserLocationError,
+  } = useUserLocation({
+    mapRef: mapInstanceRef,
+    isMapAlive,
+    onInspectCoordinate: (lat, lng) => {
+      inspectCoordinateOnMap(lat, lng, { autoEnablePolaRuang: true });
+    },
+  });
 
   // Upload Spasial Handler (GeoJSON file picker)
   const handleFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2516,12 +2546,30 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               <Home className="w-4 h-4 text-blue-600" />
             </button>
             <button
-              onClick={handleLocateUser}
-              className="w-9 h-9 sm:w-8 sm:h-8 rounded-lg hover:bg-slate-100 text-slate-700 flex items-center justify-center cursor-pointer transition-colors"
-              title="Lokasi Saya (GPS)"
-              aria-label="Lokasi Saya GPS"
+              type="button"
+              onClick={handleLocationButtonClick}
+              aria-busy={userLocationStatus === 'locating'}
+              aria-pressed={userLocationStatus === 'following' || userLocationStatus === 'active'}
+              data-location-status={userLocationStatus}
+              className={`w-9 h-9 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
+                userLocationStatus === 'following'
+                  ? 'bg-[#1A73E8] text-white hover:bg-[#1557B0] shadow-xs'
+                  : userLocationStatus === 'active'
+                  ? 'bg-blue-50 text-[#1A73E8] hover:bg-blue-100 ring-1 ring-[#1A73E8]/35'
+                  : userLocationStatus === 'locating'
+                  ? 'bg-blue-50 text-[#1A73E8]'
+                  : userLocationStatus === 'error'
+                  ? 'bg-rose-50 text-rose-600 hover:bg-rose-100'
+                  : 'hover:bg-slate-100 text-slate-700'
+              }`}
+              title={getLocationButtonAriaLabel(userLocationStatus)}
+              aria-label={getLocationButtonAriaLabel(userLocationStatus)}
             >
-              <LocateFixed className="w-4 h-4" />
+              {userLocationStatus === 'locating' ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <LocateFixed className="w-4 h-4" />
+              )}
             </button>
             <button
               onClick={() => {
@@ -2536,6 +2584,133 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             </button>
           </div>
         </div>
+
+        {/* -----------------------------------------------------------------------
+            B2. FLOATING USER LOCATION STATUS BAR (BLUE DOT CONTROLS)
+           ----------------------------------------------------------------------- */}
+        {(userLocationStatus === 'locating' ||
+          userLocationStatus === 'following' ||
+          userLocationStatus === 'active' ||
+          userLocationStatus === 'error') && (
+            <div
+              role="status"
+              aria-live="polite"
+              className={`absolute bottom-[94px] left-3 right-3 sm:bottom-auto sm:top-[132px] lg:top-[68px] sm:left-16 sm:right-auto sm:max-w-[340px] z-20 ${
+                selectedItr || activeDrawer ? 'hidden sm:block' : ''
+              }`}
+            >
+              {userLocationStatus === 'error' && userLocationError ? (
+                <div className="bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-800 px-3 py-2 rounded-xl shadow-lg flex items-start justify-between gap-2 text-xs">
+                  <div className="min-w-0 flex-1 space-y-1.5">
+                    <p className="font-semibold leading-snug">{userLocationError}</p>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEffects.playClick();
+                        startUserLocationTracking();
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold cursor-pointer whitespace-nowrap"
+                    >
+                      Coba Lagi
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEffects.playClick();
+                      dismissUserLocationError();
+                    }}
+                    aria-label="Tutup pemberitahuan lokasi"
+                    className="p-1 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-100 cursor-pointer shrink-0"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ) : userLocationStatus === 'locating' ? (
+                <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 px-3 py-2 rounded-xl shadow-lg flex items-center justify-between gap-3 text-xs text-slate-700">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <Loader2 className="w-3.5 h-3.5 text-[#1A73E8] animate-spin shrink-0" />
+                    <span className="font-semibold truncate">Mendeteksi lokasi GPS Anda...</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      soundEffects.playClick();
+                      stopUserLocationTracking();
+                    }}
+                    className="text-[11px] font-bold text-slate-500 hover:text-slate-900 px-2 py-1 rounded-lg hover:bg-slate-100 cursor-pointer whitespace-nowrap shrink-0"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : userLocation ? (
+                <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 px-3 py-2 rounded-xl shadow-lg space-y-1.5 text-xs text-slate-800">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="w-2.5 h-2.5 rounded-full bg-[#1A73E8] ring-2 ring-[#1A73E8]/25 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="font-mono font-bold text-[11px] text-slate-900 tabular-nums truncate">
+                        {userLocation.lat.toFixed(5)}, {userLocation.lng.toFixed(5)}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEffects.playClick();
+                        stopUserLocationTracking();
+                      }}
+                      aria-label="Hentikan pelacakan lokasi"
+                      title="Matikan GPS"
+                      className="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+
+                  <div className="flex items-center gap-1.5 text-[10.5px] text-slate-500 flex-wrap">
+                    <span className="tabular-nums">{formatLocationAccuracy(userLocation.accuracy)}</span>
+                    {!isWithinPurworejoArea(userLocation.lat, userLocation.lng) && (
+                      <>
+                        <span aria-hidden="true">&middot;</span>
+                        <span className="text-amber-700 font-semibold">Di luar Purworejo</span>
+                      </>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5 pt-0.5">
+                    {userLocationStatus === 'active' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          soundEffects.playClick();
+                          recenterToUser();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1A73E8] text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors"
+                      >
+                        <LocateFixed className="w-3 h-3 shrink-0" />
+                        <span>Pusatkan</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        soundEffects.playClick();
+                        inspectCoordinateOnMap(userLocation.lat, userLocation.lng, {
+                          autoEnablePolaRuang: true,
+                        });
+                      }}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#1A73E8] hover:bg-[#1557B0] text-white text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors"
+                    >
+                      <MapPin className="w-3 h-3 shrink-0" />
+                      <span>Cek Zonasi / ITR</span>
+                    </button>
+                  </div>
+                </div>
+              ) : null}
+            </div>
+          )}
 
         {/* -----------------------------------------------------------------------
             C. BOTTOM-LEFT FLOATING: UPLOAD SPASIAL (MATCHING REFERENCE IMAGE 1)
