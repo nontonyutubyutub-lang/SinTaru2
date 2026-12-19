@@ -8,7 +8,6 @@ import {
   getLocationButtonAriaLabel,
   getNextLocationActionOnButtonClick,
   isWithinPurworejoArea,
-  normalizeHeading,
 } from './userLocation';
 
 test('isWithinPurworejoArea detects Purworejo coordinates accurately', () => {
@@ -20,14 +19,6 @@ test('isWithinPurworejoArea detects Purworejo coordinates accurately', () => {
   assert.equal(isWithinPurworejoArea(-6.2, 106.8166), false);
   // Invalid numbers
   assert.equal(isWithinPurworejoArea(Number.NaN, 110.0), false);
-});
-
-test('normalizeHeading prioritizes valid GPS heading, falls back to compass, and wraps 0-359', () => {
-  assert.equal(normalizeHeading(90.4, 180), 90);
-  assert.equal(normalizeHeading(null, 270.6), 271);
-  assert.equal(normalizeHeading(Number.NaN, -15), 345);
-  assert.equal(normalizeHeading(null, 360), 0);
-  assert.equal(normalizeHeading(null, null), null);
 });
 
 test('computeAccuracyCircleSpec clamps extreme values and preserves Google Blue styling', () => {
@@ -58,25 +49,23 @@ test('getGeolocationErrorMessage returns localized guidance for standard error c
   assert.match(getGeolocationErrorMessage(0), /tidak mendukung/i);
 });
 
-test('getNextLocationActionOnButtonClick transitions Google Maps style states', () => {
+test('getNextLocationActionOnButtonClick toggles between start and stop', () => {
   assert.equal(getNextLocationActionOnButtonClick('idle'), 'start');
   assert.equal(getNextLocationActionOnButtonClick('error'), 'start');
-  assert.equal(getNextLocationActionOnButtonClick('active'), 'recenter');
-  assert.equal(getNextLocationActionOnButtonClick('following'), 'stop');
+  assert.equal(getNextLocationActionOnButtonClick('active'), 'stop');
 });
 
 test('getLocationButtonAriaLabel reflects state clearly', () => {
   assert.match(getLocationButtonAriaLabel('idle'), /Aktifkan/i);
-  assert.match(getLocationButtonAriaLabel('active'), /Pusatkan/i);
-  assert.match(getLocationButtonAriaLabel('following'), /hentikan/i);
+  assert.match(getLocationButtonAriaLabel('locating'), /Mencari/i);
+  assert.match(getLocationButtonAriaLabel('active'), /menyembunyikan/i);
+  assert.match(getLocationButtonAriaLabel('error'), /Coba/i);
 });
 
-test('buildBlueDotHtml includes directional beam only when heading is present', () => {
-  const withoutHeading = buildBlueDotHtml(null);
-  assert.equal(withoutHeading.includes('gmaps-blue-dot-beam-wrap'), false);
-  assert.equal(withoutHeading.includes('gmaps-blue-dot-core'), true);
-
-  const withHeading = buildBlueDotHtml(135);
-  assert.equal(withHeading.includes('gmaps-blue-dot-beam-wrap'), true);
-  assert.equal(withHeading.includes('rotate(135deg)'), true);
+test('buildBlueDotHtml renders only the solid blue dot core without pulse or beam', () => {
+  const html = buildBlueDotHtml();
+  assert.equal(html.includes('gmaps-blue-dot-core'), true);
+  assert.equal(html.includes('gmaps-blue-dot-pulse'), false);
+  assert.equal(html.includes('gmaps-blue-dot-beam-wrap'), false);
+  assert.equal(html.includes('<svg'), false);
 });

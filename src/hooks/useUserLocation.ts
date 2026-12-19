@@ -9,7 +9,6 @@ import {
   getGeolocationErrorMessage,
   getNextLocationActionOnButtonClick,
   isWithinPurworejoArea,
-  normalizeHeading,
 } from '../utils/userLocation';
 import { toDMS } from '../utils/spatialRules';
 import { soundEffects } from '../utils/audio';
@@ -28,7 +27,6 @@ export function useUserLocation({
   const [status, setStatus] = useState<UserLocationStatus>('idle');
   const [location, setLocation] = useState<UserLocationData | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [compassHeading, setCompassHeading] = useState<number | null>(null);
 
   const statusRef = useRef<UserLocationStatus>('idle');
   const watchIdRef = useRef<number | null>(null);
@@ -101,7 +99,7 @@ export function useUserLocation({
   }, []);
 
   const renderBlueDotOnMap = useCallback(
-    (loc: UserLocationData, effectiveHeading: number | null) => {
+    (loc: UserLocationData) => {
       const map = mapRef.current;
       if (!isMapAlive(map)) return;
 
@@ -128,9 +126,9 @@ export function useUserLocation({
 
       const blueDotIcon = L.divIcon({
         className: 'gmaps-blue-dot-icon',
-        html: buildBlueDotHtml(effectiveHeading),
-        iconSize: [88, 88],
-        iconAnchor: [44, 44],
+        html: buildBlueDotHtml(),
+        iconSize: [24, 24],
+        iconAnchor: [12, 12],
       });
 
       const inPurworejo = isWithinPurworejoArea(loc.lat, loc.lng);
@@ -218,7 +216,7 @@ export function useUserLocation({
           .bindPopup(buildPopupNode(), {
             closeButton: true,
             autoPan: true,
-            offset: [0, -10],
+            offset: [0, -8],
           });
       } else {
         markerRef.current.setLatLng(latlng);
@@ -228,75 +226,6 @@ export function useUserLocation({
     },
     [ensureLocationPane, isMapAlive, mapRef]
   );
-
-  // Keep blue dot heading updated if compass heading updates while location is active
-  useEffect(() => {
-    if (!location) return;
-    if (statusRef.current !== 'following' && statusRef.current !== 'active') return;
-    const effectiveHeading = normalizeHeading(location.heading, compassHeading);
-    renderBlueDotOnMap(location, effectiveHeading);
-  }, [compassHeading, location, renderBlueDotOnMap]);
-
-  // Listen to map dragstart to exit "following" into "active" (like Google Maps)
-  useEffect(() => {
-    if (status !== 'following' && status !== 'active') return;
-    const map = mapRef.current;
-    if (!isMapAlive(map)) return;
-
-    const handleDragStart = () => {
-      if (statusRef.current === 'following') {
-        setStatusSynced('active');
-      }
-    };
-
-    map.on('dragstart', handleDragStart);
-    return () => {
-      map.off('dragstart', handleDragStart);
-    };
-  }, [status, isMapAlive, mapRef, setStatusSynced]);
-
-  // Optional compass orientation when tracking is active
-  useEffect(() => {
-    if (status !== 'following' && status !== 'active') {
-      setCompassHeading(null);
-      return;
-    }
-    if (typeof window === 'undefined' || !('DeviceOrientationEvent' in window)) {
-      return;
-    }
-
-    const handleOrientation = (event: DeviceOrientationEvent) => {
-      const anyEvent = event as DeviceOrientationEvent & {
-        webkitCompassHeading?: number;
-      };
-      let rawHeading: number | null = null;
-      if (
-        typeof anyEvent.webkitCompassHeading === 'number' &&
-        Number.isFinite(anyEvent.webkitCompassHeading)
-      ) {
-        rawHeading = anyEvent.webkitCompassHeading;
-      } else if (
-        event.absolute &&
-        typeof event.alpha === 'number' &&
-        Number.isFinite(event.alpha)
-      ) {
-        rawHeading = 360 - event.alpha;
-      }
-      if (rawHeading !== null) {
-        const normalized = normalizeHeading(null, rawHeading);
-        setCompassHeading((prev) =>
-          prev !== null && normalized !== null && Math.abs(prev - normalized) < 3
-            ? prev
-            : normalized
-        );
-      }
-    };
-
-    window.addEventListener('deviceorientation', handleOrientation);
-    return () => {
-      window.removeEventListener('deviceorientation', handleOrientation);
-    };
-  }, [status]);
 
   const startTracking = useCallback(() => {
     const map = mapRef.current;
@@ -318,14 +247,6 @@ export function useUserLocation({
         lat: pos.coords.latitude,
         lng: pos.coords.longitude,
         accuracy: pos.coords.accuracy,
-        heading:
-          typeof pos.coords.heading === 'number' && Number.isFinite(pos.coords.heading)
-            ? pos.coords.heading
-            : null,
-        speed:
-          typeof pos.coords.speed === 'number' && Number.isFinite(pos.coords.speed)
-            ? pos.coords.speed
-            : null,
         timestamp: pos.timestamp || Date.now(),
       };
 
@@ -335,22 +256,18 @@ export function useUserLocation({
       const isFirstFix = !hasCenteredFirstFixRef.current;
       if (isFirstFix) {
         hasCenteredFirstFixRef.current = true;
-        setStatusSynced('following');
+        setStatusSynced('active');
       } else if (statusRef.current === 'locating') {
-        setStatusSynced('following');
+        setStatusSynced('active');
       }
 
-      const effectiveHeading = normalizeHeading(nextLoc.heading, compassHeading);
-      renderBlueDotOnMap(nextLoc, effectiveHeading);
+      renderBlueDotOnMap(nextLoc);
 
       const currentMap = mapRef.current;
-      if (
-        isMapAlive(currentMap) &&
-        (isFirstFix || statusRef.current === 'following')
-      ) {
+      if (isMapAlive(currentMap) && isFirstFix) {
         const targetZoom = Math.max(currentMap.getZoom(), 17);
         currentMap.flyTo([nextLoc.lat, nextLoc.lng], targetZoom, {
-          duration: isFirstFix ? 0.9 : 0.45,
+          duration: 0.9,
         });
       }
     };
@@ -375,21 +292,12 @@ export function useUserLocation({
     );
   }, [
     clearMapLayers,
-    compassHeading,
     isMapAlive,
     mapRef,
     renderBlueDotOnMap,
     setStatusSynced,
     stopWatching,
   ]);
-
-  const recenterToUser = useCallback(() => {
-    const map = mapRef.current;
-    if (!isMapAlive(map) || !location) return;
-    setStatusSynced('following');
-    const targetZoom = Math.max(map.getZoom(), 17);
-    map.flyTo([location.lat, location.lng], targetZoom, { duration: 0.75 });
-  }, [isMapAlive, location, mapRef, setStatusSynced]);
 
   const handleLocationButtonClick = useCallback(() => {
     soundEffects.playClick();
@@ -398,12 +306,10 @@ export function useUserLocation({
     const action = getNextLocationActionOnButtonClick(statusRef.current);
     if (action === 'stop') {
       stopTracking();
-    } else if (action === 'recenter') {
-      recenterToUser();
     } else {
       startTracking();
     }
-  }, [recenterToUser, startTracking, stopTracking]);
+  }, [startTracking, stopTracking]);
 
   const dismissError = useCallback(() => {
     setErrorMessage(null);
@@ -423,9 +329,7 @@ export function useUserLocation({
     status,
     location,
     errorMessage,
-    heading: normalizeHeading(location?.heading ?? null, compassHeading),
     handleLocationButtonClick,
-    recenterToUser,
     stopTracking,
     startTracking,
     dismissError,

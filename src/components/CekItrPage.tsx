@@ -487,6 +487,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [selectedItr, setSelectedItr] = useState<ClickedItrResult | null>(null);
   const [coordQuery, setCoordQuery] = useState<string>('');
   const [coordSearchError, setCoordSearchError] = useState<string | null>(null);
+  const [isCoordSearchOpen, setIsCoordSearchOpen] = useState<boolean>(false);
+  const coordInputRef = useRef<HTMLInputElement | null>(null);
   const [isPrintModalOpen, setIsPrintModalOpen] = useState<boolean>(false);
   const [isItbxModalOpen, setIsItbxModalOpen] = useState<boolean>(false);
   const [isUploadModalOpen, setIsUploadModalOpen] = useState<boolean>(false);
@@ -2156,12 +2158,13 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const inspectCoordinateOnMap = (
     lat: number,
     lng: number,
-    options?: { autoEnablePolaRuang?: boolean }
+    options?: { autoEnablePolaRuang?: boolean; skipItrCheck?: boolean }
   ) => {
     const map = mapInstanceRef.current;
     if (!isMapAlive(map)) return;
 
-    const autoEnable = Boolean(options?.autoEnablePolaRuang);
+    const skipItr = Boolean(options?.skipItrCheck);
+    const autoEnable = !skipItr && Boolean(options?.autoEnablePolaRuang);
     if (autoEnable && !showPolaRuang) {
       enablePolaRuangLayer();
     }
@@ -2171,15 +2174,18 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
     const matchedDesa = findFeatureAtCoordinate(desaGeoJsonLayerRef.current, lat, lng);
     const matchedRdtrYia =
-      (autoEnable || (showPolaRuang && showPolaRdtrYia))
+      !skipItr && (autoEnable || (showPolaRuang && showPolaRdtrYia))
         ? findFeatureAtCoordinate(rdtrYiaLayerRef.current, lat, lng)
         : null;
     const matchedRdtrPwjKta =
-      !matchedRdtrYia && (autoEnable || (showPolaRuang && showPolaRdtrPwjKta))
+      !skipItr && !matchedRdtrYia && (autoEnable || (showPolaRuang && showPolaRdtrPwjKta))
         ? findFeatureAtCoordinate(rdtrPwjKtaLayerRef.current, lat, lng)
         : null;
     const matchedRtrw =
-      !matchedRdtrYia && !matchedRdtrPwjKta && (autoEnable || (showPolaRuang && showPolaRtrw))
+      !skipItr &&
+      !matchedRdtrYia &&
+      !matchedRdtrPwjKta &&
+      (autoEnable || (showPolaRuang && showPolaRtrw))
         ? findFeatureAtCoordinate(polaRuangLayerRef.current, lat, lng)
         : null;
     const matchedPola = matchedRdtrYia || matchedRdtrPwjKta || matchedRtrw;
@@ -2293,6 +2299,24 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     inspectionMarkerRef.current = marker;
   };
 
+  useEffect(() => {
+    if (!isCoordSearchOpen) return;
+    const focusTimer = window.setTimeout(() => {
+      coordInputRef.current?.focus();
+    }, 40);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setIsCoordSearchOpen(false);
+        setCoordSearchError(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.clearTimeout(focusTimer);
+      window.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [isCoordSearchOpen]);
+
   const handleSearchCoordinate = (e: React.FormEvent) => {
     e.preventDefault();
     const parsed = parseCoordinateInput(coordQuery);
@@ -2303,7 +2327,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
     setCoordSearchError(null);
     soundEffects.playClick();
-    inspectCoordinateOnMap(parsed.lat, parsed.lng);
+    inspectCoordinateOnMap(parsed.lat, parsed.lng, { skipItrCheck: true });
+    setIsCoordSearchOpen(false);
   };
 
   const {
@@ -2311,7 +2336,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     location: userLocation,
     errorMessage: userLocationError,
     handleLocationButtonClick,
-    recenterToUser,
     stopTracking: stopUserLocationTracking,
     startTracking: startUserLocationTracking,
     dismissError: dismissUserLocationError,
@@ -2428,86 +2452,79 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         <div ref={mapContainerRef} className="w-full h-full absolute inset-0 z-10" />
 
         {/* -----------------------------------------------------------------------
-            A. TOP-CENTER FLOATING REGION BADGE (HIDDEN ON PHONES TO PREVENT OVERLAP)
+            A. EXPANDABLE COORDINATE SEARCH POPUP (OPENED FROM LEFT ACTION BUTTON)
            ----------------------------------------------------------------------- */}
-        <div className="hidden sm:block absolute top-4 left-1/2 -translate-x-1/2 z-20 pointer-events-none">
-          <div className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl px-6 py-2 shadow-lg flex flex-col items-center">
-            <span className="font-black text-xs sm:text-sm tracking-wider uppercase text-slate-900 font-sans">
-              KABUPATEN PURWOREJO
-            </span>
-            <span className="text-[10px] font-medium text-slate-500 tracking-normal">
-              Provinsi Jawa Tengah &bull; Rencana Tata Ruang
-            </span>
-          </div>
-        </div>
-
-        {/* -----------------------------------------------------------------------
-            A2. KOTAK PENCARIAN KOORDINAT DI MUKA PETA
-           ----------------------------------------------------------------------- */}
-        <div className="absolute top-3 left-3 right-3 sm:top-[76px] sm:left-16 sm:right-auto sm:w-[320px] lg:top-4 lg:left-16 lg:w-[290px] xl:w-[320px] z-20">
-          <form
-            onSubmit={handleSearchCoordinate}
-            className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl p-1.5 shadow-lg flex items-center gap-1.5"
-          >
-            <div className="pl-2 text-blue-600 shrink-0" aria-hidden="true">
-              <MapPin className="w-4 h-4" />
-            </div>
-            <input
-              type="text"
-              value={coordQuery}
-              onChange={(e) => {
-                setCoordQuery(e.target.value);
-                if (coordSearchError) setCoordSearchError(null);
-              }}
-              placeholder="Cari koordinat (-7.7105, 110.0080)"
-              aria-label="Cari berdasarkan koordinat"
-              className="flex-1 min-w-0 bg-transparent text-sm sm:text-xs font-mono text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:outline-none py-1.5"
-            />
-            {coordQuery && (
+        {isCoordSearchOpen && (
+          <div className="absolute top-3 left-14 right-3 sm:top-4 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-[380px] z-30">
+            <form
+              onSubmit={handleSearchCoordinate}
+              className="bg-white/95 backdrop-blur-md border border-slate-200/90 rounded-2xl p-1.5 shadow-xl flex items-center gap-1.5"
+            >
+              <div className="pl-2 text-blue-600 shrink-0" aria-hidden="true">
+                <MapPin className="w-4 h-4" />
+              </div>
+              <input
+                ref={coordInputRef}
+                type="text"
+                value={coordQuery}
+                onChange={(e) => {
+                  setCoordQuery(e.target.value);
+                  if (coordSearchError) setCoordSearchError(null);
+                }}
+                placeholder="Cari koordinat (-7.7105, 110.0080)"
+                aria-label="Cari berdasarkan koordinat"
+                className="flex-1 min-w-0 bg-transparent text-sm sm:text-xs font-mono text-slate-900 placeholder:text-slate-400 placeholder:font-sans focus:outline-none py-1.5"
+              />
               <button
                 type="button"
                 onClick={() => {
-                  setCoordQuery('');
-                  setCoordSearchError(null);
-                  if (inspectionMarkerRef.current && mapInstanceRef.current) {
-                    mapInstanceRef.current.removeLayer(inspectionMarkerRef.current);
-                    inspectionMarkerRef.current = null;
+                  if (coordQuery) {
+                    setCoordQuery('');
+                    setCoordSearchError(null);
+                    if (inspectionMarkerRef.current && mapInstanceRef.current) {
+                      mapInstanceRef.current.removeLayer(inspectionMarkerRef.current);
+                      inspectionMarkerRef.current = null;
+                    }
+                    coordInputRef.current?.focus();
+                  } else {
+                    setCoordSearchError(null);
+                    setIsCoordSearchOpen(false);
                   }
                 }}
-                aria-label="Bersihkan pencarian koordinat"
+                aria-label={coordQuery ? 'Bersihkan pencarian koordinat' : 'Tutup pencarian koordinat'}
                 className="p-1.5 sm:p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors cursor-pointer shrink-0"
               >
                 <X className="w-3.5 h-3.5" />
               </button>
-            )}
-            <button
-              type="submit"
-              className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[36px] sm:min-h-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 shadow-2xs"
-            >
-              <Search className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
-              <span>Cari</span>
-            </button>
-          </form>
-          {coordSearchError && (
-            <div className="mt-1.5 bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-700 text-[11px] sm:text-[10.5px] font-medium px-3 py-1.5 rounded-xl shadow-sm flex items-center justify-between gap-2">
-              <span>{coordSearchError}</span>
               <button
-                type="button"
-                onClick={() => setCoordSearchError(null)}
-                aria-label="Tutup peringatan koordinat"
-                className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0 p-1"
+                type="submit"
+                className="inline-flex items-center gap-1 px-3 py-1.5 min-h-[36px] sm:min-h-0 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-[11px] font-bold transition-colors cursor-pointer shrink-0 shadow-2xs"
               >
-                <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                <Search className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                <span>Cari</span>
               </button>
-            </div>
-          )}
-        </div>
+            </form>
+            {coordSearchError && (
+              <div className="mt-1.5 bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-700 text-[11px] sm:text-[10.5px] font-medium px-3 py-1.5 rounded-xl shadow-sm flex items-center justify-between gap-2">
+                <span>{coordSearchError}</span>
+                <button
+                  type="button"
+                  onClick={() => setCoordSearchError(null)}
+                  aria-label="Tutup peringatan koordinat"
+                  className="text-rose-500 hover:text-rose-700 cursor-pointer shrink-0 p-1"
+                >
+                  <X className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
 
         {/* -----------------------------------------------------------------------
-            B. LEFT GIS FLOATING TOOLBARS (BELOW SEARCH BAR ON PHONES)
+            B. LEFT GIS FLOATING TOOLBARS
            ----------------------------------------------------------------------- */}
         {/* Top-Left Tool Group */}
-        <div className="absolute top-[74px] left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-1.5">
+        <div className="absolute top-3 left-3 sm:top-4 sm:left-4 z-20 flex flex-col gap-1.5">
           <div className="bg-white rounded-xl shadow-md border border-slate-200/80 p-1 flex flex-col gap-1">
             <button
               onClick={() => {
@@ -2549,13 +2566,11 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               type="button"
               onClick={handleLocationButtonClick}
               aria-busy={userLocationStatus === 'locating'}
-              aria-pressed={userLocationStatus === 'following' || userLocationStatus === 'active'}
+              aria-pressed={userLocationStatus === 'active'}
               data-location-status={userLocationStatus}
               className={`w-9 h-9 sm:w-8 sm:h-8 rounded-lg flex items-center justify-center cursor-pointer transition-colors ${
-                userLocationStatus === 'following'
+                userLocationStatus === 'active'
                   ? 'bg-[#1A73E8] text-white hover:bg-[#1557B0] shadow-xs'
-                  : userLocationStatus === 'active'
-                  ? 'bg-blue-50 text-[#1A73E8] hover:bg-blue-100 ring-1 ring-[#1A73E8]/35'
                   : userLocationStatus === 'locating'
                   ? 'bg-blue-50 text-[#1A73E8]'
                   : userLocationStatus === 'error'
@@ -2583,19 +2598,37 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               <RotateCcw className="w-4 h-4" />
             </button>
           </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              soundEffects.playClick();
+              setCoordSearchError(null);
+              setIsCoordSearchOpen((prev) => !prev);
+            }}
+            aria-expanded={isCoordSearchOpen}
+            aria-label="Cari Koordinat"
+            title="Cari Koordinat"
+            className={`w-11 h-11 sm:w-10 sm:h-10 rounded-xl shadow-md border flex items-center justify-center cursor-pointer transition-colors ${
+              isCoordSearchOpen
+                ? 'bg-blue-600 border-blue-600 text-white hover:bg-blue-700'
+                : 'bg-white border-slate-200/80 text-slate-700 hover:bg-slate-100 hover:text-blue-600'
+            }`}
+          >
+            <Search className="w-4 h-4" />
+          </button>
         </div>
 
         {/* -----------------------------------------------------------------------
             B2. FLOATING USER LOCATION STATUS BAR (BLUE DOT CONTROLS)
            ----------------------------------------------------------------------- */}
         {(userLocationStatus === 'locating' ||
-          userLocationStatus === 'following' ||
           userLocationStatus === 'active' ||
           userLocationStatus === 'error') && (
             <div
               role="status"
               aria-live="polite"
-              className={`absolute bottom-[94px] left-3 right-3 sm:bottom-auto sm:top-[132px] lg:top-[68px] sm:left-16 sm:right-auto sm:max-w-[340px] z-20 ${
+              className={`absolute bottom-[94px] left-3 right-3 sm:bottom-auto sm:top-4 sm:left-16 sm:right-auto sm:max-w-[340px] z-20 ${
                 selectedItr || activeDrawer ? 'hidden sm:block' : ''
               }`}
             >
@@ -2680,19 +2713,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                   </div>
 
                   <div className="flex items-center gap-1.5 pt-0.5">
-                    {userLocationStatus === 'active' && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          soundEffects.playClick();
-                          recenterToUser();
-                        }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-[#1A73E8] text-[11px] font-bold cursor-pointer whitespace-nowrap transition-colors"
-                      >
-                        <LocateFixed className="w-3 h-3 shrink-0" />
-                        <span>Pusatkan</span>
-                      </button>
-                    )}
                     <button
                       type="button"
                       onClick={() => {
