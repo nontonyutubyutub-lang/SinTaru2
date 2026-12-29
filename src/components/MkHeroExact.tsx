@@ -217,45 +217,6 @@ export const MkHeroExact: React.FC<MkHeroExactProps> = ({
           </div>
         </div>
       </div>
-
-      {/* Full-Width 3-Column Spatial Scope Strip below Hero */}
-      <div className="relative z-10 max-w-7xl w-full mx-auto pt-6 sm:pt-8 mt-2 sm:mt-4 border-t border-[#581C67]/12 grid grid-cols-1 sm:grid-cols-3 gap-4 sm:gap-6">
-        <div className="flex items-start gap-3">
-          <span className="font-mono text-sm font-bold text-[#15803D] tabular-nums shrink-0">16</span>
-          <div>
-            <p className="font-onest font-bold text-sm text-[#2E0B38]">
-              Kecamatan Terpetakan
-            </p>
-            <p className="text-xs text-[#5E4766] mt-0.5">
-              Cakupan batas administrasi desa dan kelurahan seluruh Kabupaten Purworejo.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3">
-          <span className="font-mono text-sm font-bold text-[#581C67] tabular-nums shrink-0">03</span>
-          <div>
-            <p className="font-onest font-bold text-sm text-[#2E0B38]">
-              Lapisan Peta Pola Ruang
-            </p>
-            <p className="text-xs text-[#5E4766] mt-0.5">
-              RTRW Kabupaten, RDTR Perkotaan Purworejo–Kutoarjo, dan RDTR Sekitar YIA.
-            </p>
-          </div>
-        </div>
-
-        <div className="flex items-start gap-3">
-          <Calculator className="w-4 h-4 text-[#15803D] mt-0.5 shrink-0" />
-          <div>
-            <p className="font-onest font-bold text-sm text-[#2E0B38]">
-              Uji Kaveling &amp; Cetak ITR
-            </p>
-            <p className="text-xs text-[#5E4766] mt-0.5">
-              Perhitungan intensitas KDB, KLB, KDH.
-            </p>
-          </div>
-        </div>
-      </div>
     </section>
   );
 };

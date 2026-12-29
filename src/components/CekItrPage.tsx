@@ -1,6 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
+// Instalasi paket: npm install pmtiles
+import * as pmtiles from 'pmtiles';
 import { soundEffects } from '../utils/audio';
 import {
   AturanZonasiItem,
@@ -82,8 +84,13 @@ interface CekItrPageProps {
   onOpenKkprCalc: (zoneCode?: string, sourceLayer?: string, subZoneName?: string) => void;
 }
 
-export type DrawerTab = 'basemap' | 'legenda' | 'layer';
+export type DrawerTab = 'basemap' | 'layer';
 export type MapTheme = 'administrasi' | 'pola_ruang' | 'struktur_ruang';
+
+const CSRT21_PMTILES_URL =
+  'https://huggingface.co/datasets/Nontonyutub/CSRT21/resolve/main/CSRT21.pmtiles';
+const ESRI_WORLD_IMAGERY_URL =
+  'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 
 // Konfigurasi sumber <iframe> Ketentuan ITBX per sub-layer RDTR
 const RDTR_ITBX_IFRAME_CONFIG = {
@@ -406,6 +413,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const desaLabelsLayerGroupRef = useRef<L.LayerGroup | null>(null);
   const desaLabelEntriesRef = useRef<Array<{ name: string; latlng: L.LatLng; area: number; marker: L.Marker }>>([]);
   const tileLayerRef = useRef<L.TileLayer | null>(null);
+  const basemapLayersRef = useRef<L.Layer[]>([]);
+  const pmtilesInstanceRef = useRef<pmtiles.PMTiles | null>(null);
 
   // Pola Ruang & Struktur Ruang Layer Refs
   const polaRuangLayerRef = useRef<L.GeoJSON | null>(null);
@@ -418,7 +427,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [activeDrawer, setActiveDrawer] = useState<DrawerTab | null>(() =>
     typeof window !== 'undefined' && window.innerWidth >= 768 ? 'layer' : null
   );
-  const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'positron' | 'topo'>('osm');
+  const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'csrt2021' | 'topo'>('osm');
+  const [currentZoom, setCurrentZoom] = useState<number>(11);
+  const [isZoomingToCsrt, setIsZoomingToCsrt] = useState<boolean>(false);
 
   // Layer Controls State (Administrasi: Batas Desa & Label Nama Desa)
   const [showAdministrasi, setShowAdministrasi] = useState<boolean>(true);
@@ -468,8 +479,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [strukturPerkotaanFileName, setStrukturPerkotaanFileName] = useState<string>('STRUKTUR_PERKOTAAN.json');
   const [strukturPerkotaanTotalFeatures, setStrukturPerkotaanTotalFeatures] = useState<number>(0);
   const [strukturRuangSearch, setStrukturRuangSearch] = useState<string>('');
-
-  const [activeLegendSubtab, setActiveLegendSubtab] = useState<'administrasi' | 'pola_ruang' | 'struktur_ruang'>('administrasi');
 
   // Measure / Tool Mode
   const [isMeasuring, setIsMeasuring] = useState<boolean>(false);
@@ -765,16 +774,29 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     const map = L.map(mapContainerRef.current, {
       center: initialCenter,
       zoom: initialZoom,
+      minZoom: 9,
+      maxZoom: 22,
       zoomControl: false,
       attributionControl: false
     });
     mapInstanceRef.current = map;
 
-    // Basemap: Default Clean OpenStreetMap
+    // Basemap: Default Clean OpenStreetMap (zIndex di bawah overlay RTRW/RDTR & poligon analisis)
     const tileLayer = L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
-      maxZoom: 19,
+      maxZoom: 22,
+      maxNativeZoom: 19,
+      zIndex: 1,
     }).addTo(map);
     tileLayerRef.current = tileLayer;
+    basemapLayersRef.current = [tileLayer];
+
+    // Pantau level zoom lewat zoomend tanpa mengganggu listener peta yang sudah ada
+    const handleZoomChange = () => {
+      if (!isActive || !isMapAlive(map)) return;
+      setCurrentZoom(map.getZoom());
+    };
+    setCurrentZoom(map.getZoom());
+    map.on('zoomend', handleZoomChange);
 
     // Track Cursor Coordinates
     map.on('mousemove', (e: L.LeafletMouseEvent) => {
@@ -978,8 +1000,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       clearTimeout(timer);
       window.removeEventListener('resize', handleMapResize);
       window.removeEventListener('orientationchange', handleMapResize);
+      map.off('zoomend', handleZoomChange);
       map.off('zoomend', handleSyncLabels);
       map.off('moveend', handleSyncLabels);
+      basemapLayersRef.current.forEach((layer) => {
+        try {
+          if (map.hasLayer(layer)) map.removeLayer(layer);
+        } catch {
+          // abaikan saat pembersihan
+        }
+      });
+      basemapLayersRef.current = [];
       try {
         map.stop();
         map.remove();
@@ -1963,30 +1994,128 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     reader.readAsText(file);
   };
 
+  const getCsrt21Pmtiles = () => {
+    if (!pmtilesInstanceRef.current) {
+      pmtilesInstanceRef.current = new pmtiles.PMTiles(CSRT21_PMTILES_URL);
+    }
+    return pmtilesInstanceRef.current;
+  };
+
+  const clearBasemapLayers = (map: L.Map) => {
+    basemapLayersRef.current.forEach((layer) => {
+      try {
+        if (map.hasLayer(layer)) {
+          map.removeLayer(layer);
+        }
+      } catch {
+        // abaikan jika layer sudah dilepas
+      }
+    });
+    basemapLayersRef.current = [];
+    if (tileLayerRef.current) {
+      try {
+        if (map.hasLayer(tileLayerRef.current)) {
+          map.removeLayer(tileLayerRef.current);
+        }
+      } catch {
+        // abaikan
+      }
+      tileLayerRef.current = null;
+    }
+  };
+
   // Change Basemap
-  const handleChangeBasemap = (type: 'osm' | 'satelit' | 'positron' | 'topo') => {
+  const handleChangeBasemap = (type: 'osm' | 'satelit' | 'csrt2021' | 'topo') => {
     setSelectedBasemap(type);
     soundEffects.playClick();
-    if (!isMapAlive(mapInstanceRef.current)) return;
+    const map = mapInstanceRef.current;
+    if (!isMapAlive(map)) return;
 
-    if (tileLayerRef.current) {
-      mapInstanceRef.current.removeLayer(tileLayerRef.current);
+    clearBasemapLayers(map);
+
+    if (type === 'csrt2021') {
+      // Pastikan global L tersedia karena pmtiles.leafletRasterLayer memanggil L.GridLayer.extend secara global
+      if (typeof window !== 'undefined' && !(window as unknown as { L?: typeof L }).L) {
+        (window as unknown as { L?: typeof L }).L = L;
+      }
+
+      // a. Satelit Umum Utama (minZoom: 9, maxZoom: 18)
+      const satelitUtama = L.tileLayer(ESRI_WORLD_IMAGERY_URL, {
+        minZoom: 9,
+        maxZoom: 18,
+        zIndex: 1,
+      }).addTo(map);
+
+      // b. Satelit Umum Fallback (minZoom: 19, maxZoom: 22, maxNativeZoom: 18)
+      const satelitFallback = L.tileLayer(ESRI_WORLD_IMAGERY_URL, {
+        minZoom: 19,
+        maxZoom: 22,
+        maxNativeZoom: 18,
+        zIndex: 2,
+      }).addTo(map);
+
+      // c. Citra CSRT21 PMTiles (minZoom: 19, maxZoom: 22, minNativeZoom: 19, maxNativeZoom: 19)
+      const p = getCsrt21Pmtiles();
+      const csrtLayer = pmtiles.leafletRasterLayer(p, {
+        minZoom: 19,
+        maxZoom: 22,
+        minNativeZoom: 19,
+        maxNativeZoom: 19,
+        zIndex: 3,
+      }) as L.Layer;
+      csrtLayer.addTo(map);
+
+      basemapLayersRef.current = [satelitUtama, satelitFallback, csrtLayer];
+      tileLayerRef.current = satelitUtama;
+      return;
     }
 
     let url = 'https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png';
-    let maxZoom = 19;
+    let maxNativeZoom = 19;
 
     if (type === 'satelit') {
-      url = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
-    } else if (type === 'positron') {
-      url = 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+      url = ESRI_WORLD_IMAGERY_URL;
+      maxNativeZoom = 18;
     } else if (type === 'topo') {
       url = 'https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png';
-      maxZoom = 17;
+      maxNativeZoom = 17;
     }
 
-    const newTile = L.tileLayer(url, { maxZoom }).addTo(mapInstanceRef.current);
+    const newTile = L.tileLayer(url, {
+      maxZoom: 22,
+      maxNativeZoom,
+      zIndex: 1,
+    }).addTo(map);
     tileLayerRef.current = newTile;
+    basemapLayersRef.current = [newTile];
+  };
+
+  // Pintasan: Arahkan peta ke titik tengah header PMTiles CSRT21 pada zoom 19
+  const handleZoomToCsrt21 = async () => {
+    soundEffects.playClick();
+    const map = mapInstanceRef.current;
+    if (!isMapAlive(map)) return;
+
+    if (selectedBasemap !== 'csrt2021') {
+      handleChangeBasemap('csrt2021');
+    }
+
+    setIsZoomingToCsrt(true);
+    try {
+      const p = getCsrt21Pmtiles();
+      const header = await p.getHeader();
+      if (!isMapAlive(map)) return;
+      const centerLat = Number.isFinite(header.centerLat) ? header.centerLat : -7.7075;
+      const centerLon = Number.isFinite(header.centerLon) ? header.centerLon : 110.0153;
+      map.setView([centerLat, centerLon], 19, { animate: true });
+    } catch (err) {
+      console.warn('Gagal memuat header CSRT21 PMTiles, menggunakan koordinat Purworejo:', err);
+      if (isMapAlive(map)) {
+        map.setView([-7.7075, 110.0153], 19, { animate: true });
+      }
+    } finally {
+      setIsZoomingToCsrt(false);
+    }
   };
 
   // Administrasi layer clicks no longer open Panel Informasi Zonasi.
@@ -2733,8 +2862,45 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           )}
 
         {/* -----------------------------------------------------------------------
-            C. BOTTOM-LEFT FLOATING: UPLOAD SPASIAL (MATCHING REFERENCE IMAGE 1)
+            C. BOTTOM-LEFT FLOATING: BADGE ZOOM CSRT21 & UPLOAD SPASIAL
            ----------------------------------------------------------------------- */}
+        {selectedBasemap === 'csrt2021' && (
+          <div
+            className={`absolute bottom-[82px] left-3 sm:bottom-[86px] sm:left-4 z-20 ${
+              selectedItr || activeDrawer ? 'hidden sm:flex' : 'flex'
+            } flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-md max-w-[calc(100%-24px)] sm:max-w-none`}
+          >
+            <span className="font-mono text-[10px] font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5 tabular-nums">
+              Z{currentZoom}
+            </span>
+            <span
+              className={`inline-flex items-center gap-1.5 text-[10px] font-semibold ${
+                currentZoom >= 19 ? 'text-emerald-700' : 'text-slate-600'
+              }`}
+            >
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  currentZoom >= 19 ? 'bg-emerald-500' : 'bg-amber-500'
+                }`}
+              />
+              {currentZoom >= 19 ? 'CSRT21 Aktif' : 'Satelit Umum'}
+            </span>
+            <button
+              type="button"
+              onClick={handleZoomToCsrt21}
+              disabled={isZoomingToCsrt}
+              className="ml-0.5 inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-[10px] font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+            >
+              {isZoomingToCsrt ? (
+                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+              ) : (
+                <Compass className="w-3 h-3 shrink-0" />
+              )}
+              <span>Zoom ke Area CSRT21 (Z19)</span>
+            </button>
+          </div>
+        )}
+
         <div className="absolute bottom-5 left-4 z-20 hidden sm:block">
           <button
             type="button"
@@ -2777,7 +2943,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             D. CENTER-BOTTOM FLOATING CAPSULE DOCK (RESPONSIVE GRID ON PHONES)
            ----------------------------------------------------------------------- */}
         <div className="absolute bottom-3 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:bottom-5 z-20 pb-safe">
-          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl sm:rounded-full px-1.5 sm:px-2 py-1.5 shadow-xl grid grid-cols-3 sm:flex items-center gap-1 sm:gap-2">
+          <nav className="bg-white/95 backdrop-blur-md border border-slate-200 rounded-2xl sm:rounded-full px-1.5 sm:px-2 py-1.5 shadow-xl grid grid-cols-2 sm:flex items-center gap-1 sm:gap-2">
             {/* 1. Basemap */}
             <button
               onClick={() => {
@@ -2794,23 +2960,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               <span>Basemap</span>
             </button>
 
-            {/* 2. Legenda */}
-            <button
-              onClick={() => {
-                soundEffects.playClick();
-                setActiveDrawer(activeDrawer === 'legenda' ? null : 'legenda');
-              }}
-              className={`px-1 sm:px-3.5 py-1.5 min-h-[44px] sm:min-h-0 rounded-xl sm:rounded-full text-[10px] sm:text-xs font-semibold flex flex-col sm:flex-row items-center justify-center gap-0.5 sm:gap-1.5 transition-all cursor-pointer ${
-                activeDrawer === 'legenda'
-                  ? 'bg-blue-600 text-white shadow-xs'
-                  : 'text-slate-700 hover:bg-slate-100'
-              }`}
-            >
-              <BookOpen className="w-4 h-4 sm:w-3.5 sm:h-3.5 shrink-0" />
-              <span>Legenda</span>
-            </button>
-
-            {/* 3. Layer (Active in Image 2) */}
+            {/* 2. Layer */}
             <button
               onClick={() => {
                 soundEffects.playClick();
@@ -3230,11 +3380,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
             {/* Drawer Header */}
             <div className="px-4 sm:px-5 py-3 sm:py-4 border-b border-slate-200 flex items-center justify-between bg-white shrink-0">
               <h2 className="font-extrabold text-base text-slate-900 capitalize">
-                {activeDrawer === 'layer'
-                  ? 'Layer'
-                  : activeDrawer === 'legenda'
-                  ? 'Legenda Resmi RTRW'
-                  : 'Pilihan Basemap'}
+                {activeDrawer === 'layer' ? 'Layer' : 'Pilihan Basemap'}
               </h2>
               <button
                 onClick={() => {
@@ -3622,981 +3768,6 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               )}
 
               {/* =================================================================
-                  TAB 2: LEGENDA (ADMINISTRASI, POLA RUANG, STRUKTUR RUANG)
-                 ================================================================= */}
-              {activeDrawer === 'legenda' && (
-                <div className="space-y-4 text-xs font-sans text-slate-900">
-                  {/* Subtab Segmented Switcher in Legenda */}
-                  <div className="grid grid-cols-3 gap-1 bg-slate-100 p-1 rounded-xl border border-slate-200">
-                    <button
-                      onClick={() => {
-                        soundEffects.playClick();
-                        setActiveLegendSubtab('administrasi');
-                      }}
-                      className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                        activeLegendSubtab === 'administrasi'
-                          ? 'bg-white text-blue-600 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Landmark className="w-3.5 h-3.5" />
-                      <span>Administrasi</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        soundEffects.playClick();
-                        setActiveLegendSubtab('pola_ruang');
-                      }}
-                      className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                        activeLegendSubtab === 'pola_ruang'
-                          ? 'bg-white text-emerald-600 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Trees className="w-3.5 h-3.5" />
-                      <span>Pola Ruang</span>
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        soundEffects.playClick();
-                        setActiveLegendSubtab('struktur_ruang');
-                      }}
-                      className={`py-1.5 px-2 rounded-lg font-bold text-[11px] transition-all cursor-pointer flex items-center justify-center gap-1 ${
-                        activeLegendSubtab === 'struktur_ruang'
-                          ? 'bg-white text-indigo-600 shadow-xs'
-                          : 'text-slate-600 hover:text-slate-900'
-                      }`}
-                    >
-                      <Network className="w-3.5 h-3.5" />
-                      <span>Struktur</span>
-                    </button>
-                  </div>
-
-                  {/* -------------------------------------------------------------
-                      1. LEGENDA ADMINISTRASI (STANDAR KARTOGRAFI RESMI HAL. 106)
-                     ------------------------------------------------------------- */}
-                  {activeLegendSubtab === 'administrasi' && (
-                    <div className="space-y-4 animate-in fade-in duration-150">
-                      <div className="bg-blue-50/70 p-3 rounded-xl border border-blue-200 text-blue-900 text-[11px] leading-relaxed">
-                        Legenda Administrasi mengikuti Dokumen <strong>Perda No. 10 Tahun 2021</strong> tentang RTRW Kabupaten Purworejo 2021–2041.
-                      </div>
-
-                      {/* A. Batas Administrasi */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
-                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2">
-                          A. Batas Administrasi
-                        </h4>
-                        <ul className="space-y-2 text-[11px] text-slate-800">
-                          <li className="flex items-center gap-2.5">
-                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
-                              <line x1="0" y1="5" x2="36" y2="5" stroke="#eab308" strokeWidth="1.8" strokeDasharray="5, 5" />
-                            </svg>
-                            <span>Batas administrasi desa (Putus-putus)</span>
-                          </li>
-                          <li className="flex items-center gap-2.5">
-                            <span
-                              className="w-9 text-center text-[10px] font-bold text-slate-900 bg-slate-200/75 rounded px-1 py-0.5 shrink-0"
-                              style={{ textShadow: '-1px -1px 0 #fff, 1px -1px 0 #fff, -1px 1px 0 #fff, 1px 1px 0 #fff' }}
-                            >
-                              Desa
-                            </span>
-                            <span>Label nama desa (Style Mask Halo)</span>
-                          </li>
-                        </ul>
-                      </div>
-
-                      {/* B. Ibu Kota Pemerintahan */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
-                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2">
-                          B. Ibu Kota Pemerintahan
-                        </h4>
-                        <ul className="space-y-2 text-[11px] text-slate-800">
-                          <li className="flex items-center gap-2.5">
-                            <svg className="w-5 h-5 shrink-0" viewBox="0 0 20 20">
-                              <circle cx="10" cy="10" r="8" fill="none" stroke="#000000" strokeWidth="1.6" />
-                              <circle cx="10" cy="10" r="5" fill="none" stroke="#000000" strokeWidth="1.2" />
-                              <circle cx="10" cy="10" r="2.2" fill="#000000" />
-                            </svg>
-                            <span>Ibu Kota Kabupaten (Purworejo - Lingkaran ganda)</span>
-                          </li>
-                        </ul>
-                      </div>
-
-                      {/* C. Jalan & D. Perairan */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
-                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2">
-                          C. Jalan & D. Perairan
-                        </h4>
-                        <ul className="space-y-2 text-[11px] text-slate-800">
-                          <li className="flex items-center gap-2.5">
-                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
-                              <line x1="0" y1="5" x2="36" y2="5" stroke="#F59E0B" strokeWidth="3.2" />
-                            </svg>
-                            <span>Jalan Arteri Primer (Lintas Selatan)</span>
-                          </li>
-                          <li className="flex items-center gap-2.5">
-                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
-                              <line x1="0" y1="5" x2="36" y2="5" stroke="#EAB308" strokeWidth="1.8" />
-                            </svg>
-                            <span>Jalan Kolektor Primer</span>
-                          </li>
-                          <li className="flex items-center gap-2.5">
-                            <svg className="w-9 h-3 shrink-0" viewBox="0 0 36 10">
-                              <path d="M0,5 Q9,0 18,5 T36,5" fill="none" stroke="#3B82F6" strokeWidth="1.8" />
-                            </svg>
-                            <span>Sungai DAS Bogowonto, Jali & Wawar</span>
-                          </li>
-                          <li className="flex items-center gap-2.5">
-                            <div className="w-6 h-3.5 bg-[#93C5FD] border border-blue-400 shrink-0"></div>
-                            <span>Badan Air / Bendungan Bener</span>
-                          </li>
-                        </ul>
-                      </div>
-
-                      {/* E. Daftar 16 Kecamatan */}
-                      <div className="border border-slate-200 rounded-xl p-3 bg-white">
-                        <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-200 pb-1 mb-2 flex items-center justify-between">
-                          <span>E. Daftar 16 Kecamatan (Warna)</span>
-                          <span className="text-[10px] text-slate-500 font-mono">Klik untuk fokus</span>
-                        </h4>
-                        <div className="space-y-1.5 text-[11px] text-slate-800 max-h-64 overflow-y-auto pr-1">
-                          {RTRW_HAL_106_KECAMATAN_COLORS.map((item, idx) => (
-                            <div
-                              key={item.codeName}
-                              onClick={() => handleFocusKecamatan(item.codeName)}
-                              className={`flex items-center justify-between p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer group ${
-                                selectedKecamatanName === item.codeName ? 'bg-blue-50 font-bold border border-blue-200' : ''
-                              }`}
-                            >
-                              <div className="flex items-center gap-2">
-                                <span className="text-[10px] font-mono text-slate-400 w-4">{idx + 1}.</span>
-                                <div
-                                  className="w-4 h-4 rounded-xs shrink-0 border border-black/40 shadow-xs"
-                                  style={{ backgroundColor: item.colorHex }}
-                                />
-                                <span className="group-hover:text-blue-600 transition-colors">
-                                  {item.name}
-                                </span>
-                              </div>
-                              <span className="text-[9px] text-slate-400 font-mono">{item.colorHex}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-
-                      {/* Elemen Pelengkap */}
-                      <div className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex items-center justify-between">
-                        <div className="flex flex-col items-center">
-                          <svg className="w-9 h-9" viewBox="0 0 40 40">
-                            <polygon points="20,2 24,18 20,15 16,18" fill="#000000" />
-                            <polygon points="20,38 24,22 20,25 16,22" fill="#94a3b8" />
-                            <polygon points="38,20 22,24 25,20 22,16" fill="#cbd5e1" />
-                            <polygon points="2,20 18,24 15,20 18,16" fill="#cbd5e1" />
-                            <circle cx="20" cy="20" r="2" fill="#000000" />
-                            <text x="20" y="3" fontSize="8" fontWeight="bold" textAnchor="middle" fill="#000000" dy="-4">U</text>
-                          </svg>
-                          <span className="text-[8px] font-bold text-slate-700">UTARA</span>
-                        </div>
-                        <div className="text-right">
-                          <span className="text-[10px] font-black text-slate-900 block">Skala 1 : 50.000</span>
-                          <div className="mt-1 flex items-center justify-end">
-                            <div className="w-5 h-2 bg-black"></div>
-                            <div className="w-5 h-2 bg-white border border-black"></div>
-                            <div className="w-5 h-2 bg-black"></div>
-                            <div className="w-5 h-2 bg-white border border-black"></div>
-                          </div>
-                          <div className="flex justify-between text-[8px] text-slate-500 font-mono mt-0.5">
-                            <span>0</span>
-                            <span>2.5</span>
-                            <span>5 km</span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="text-[9px] text-slate-500 pt-1 leading-tight">
-                        <strong>Sumber:</strong> Peta Rupa Bumi Indonesia (RBI), Badan Informasi Geospasial (BIG), Dokumen RTRW Kab. Purworejo 2021–2041 (Perda No. 10 Tahun 2021).
-                      </div>
-                    </div>
-                  )}
-
-                  {/* -------------------------------------------------------------
-                      2. LEGENDA POLA RUANG (SESUAI STANDAR RTRW KAB. PURWOREJO)
-                     ------------------------------------------------------------- */}
-                  {activeLegendSubtab === 'pola_ruang' && (
-                    <div className="space-y-4 animate-in fade-in duration-150">
-                      {/* Status / Compliance Banner */}
-                      <div className="bg-emerald-50/90 p-3.5 rounded-2xl border border-emerald-300 shadow-2xs">
-                        <div className="flex items-start gap-2.5">
-                          <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                          <div className="text-[11px] leading-relaxed text-emerald-950">
-                            <strong>Standar Visual Peta Pola Ruang RTRW 2021–2041</strong>
-                            <p className="text-emerald-800 text-[10px] mt-0.5">
-                              Sesuai Perda Kab. Purworejo No. 10/2021: 18 klasifikasi resmi dengan simbologi warna baku serta pola kartografi Kabupaten Purworejo.
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Search & Filter Bar */}
-                        <div className="mt-3 relative">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                          <input
-                            type="text"
-                            placeholder="Cari kode (HL, P-1, PK) atau nama kawasan..."
-                            value={polaRuangSearch}
-                            onChange={(e) => setPolaRuangSearch(e.target.value)}
-                            className="w-full bg-white pl-8 pr-7 py-1.5 text-[11px] rounded-xl border border-emerald-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-emerald-500"
-                          />
-                          {polaRuangSearch && (
-                            <button
-                              onClick={() => setPolaRuangSearch('')}
-                              className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-
-                        {selectedPolaCodeFilter && (
-                          <div className="mt-2 flex items-center justify-between bg-emerald-100/80 px-2 py-1 rounded-lg text-[10px] text-emerald-900 font-semibold">
-                            <span>Filter Aktif: Kode [{selectedPolaCodeFilter}]</span>
-                            <button
-                              onClick={() => setSelectedPolaCodeFilter(null)}
-                              className="text-emerald-700 hover:text-emerald-950 underline font-bold"
-                            >
-                              Reset Filter
-                            </button>
-                          </div>
-                        )}
-                      </div>
-
-                      {/* BAGIAN A: LEGENDA KAWASAN LINDUNG */}
-                      <div className="border border-emerald-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2.5">
-                        <div className="flex items-center justify-between border-b border-emerald-100 pb-2">
-                          <div>
-                            <h4 className="font-bold text-[11px] uppercase tracking-wide text-emerald-950 flex items-center gap-1.5">
-                              <span>A. Legenda Kawasan Lindung</span>
-                            </h4>
-                            <span className="text-[10px] text-emerald-700">Warna / Simbol Konservasi & Perlindungan Lingkungan</span>
-                          </div>
-                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 bg-emerald-100 text-emerald-800 rounded-full">
-                            {POLA_RUANG_LINDUNG_STANDAR.length} Simbol
-                          </span>
-                        </div>
-
-                        <div className="space-y-2">
-                          {POLA_RUANG_LINDUNG_STANDAR
-                            .filter((item) => {
-                              if (!polaRuangSearch) return true;
-                              const q = polaRuangSearch.toLowerCase();
-                              return (
-                                item.code.toLowerCase().includes(q) ||
-                                item.name.toLowerCase().includes(q) ||
-                                item.colorLabel.toLowerCase().includes(q)
-                              );
-                            })
-                            .map((item) => {
-                              const isSelected = selectedPolaCodeFilter === item.code;
-                              return (
-                                <div
-                                  key={item.code}
-                                  onClick={() => {
-                                    soundEffects.playClick();
-                                    if (!showPolaRuang) enablePolaRuangLayer();
-                                    setSelectedPolaCodeFilter(isSelected ? null : item.code);
-                                  }}
-                                  className={`p-2 rounded-xl border transition-all cursor-pointer group flex items-start gap-2.5 ${
-                                    isSelected
-                                      ? 'bg-emerald-50 border-emerald-500 shadow-xs'
-                                      : 'border-slate-100 hover:border-emerald-200 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {/* Symbol Swatch */}
-                                  <div className="shrink-0 mt-0.5">
-                                    {item.icon ? (
-                                      <div
-                                        className="w-5 h-5 rounded-md flex items-center justify-center text-xs shadow-2xs border border-amber-700"
-                                        style={{ backgroundColor: item.color }}
-                                      >
-                                        {item.icon}
-                                      </div>
-                                    ) : item.patternLabel ? (
-                                      <div
-                                        className="w-5 h-5 rounded-md border-2 relative overflow-hidden shadow-2xs"
-                                        style={{
-                                          backgroundColor: item.color,
-                                          borderColor: item.borderColor
-                                        }}
-                                      >
-                                        <div
-                                          className="absolute inset-0 opacity-40"
-                                          style={{
-                                            backgroundImage:
-                                              'repeating-linear-gradient(45deg, transparent, transparent 2px, rgba(0,0,0,0.5) 2px, rgba(0,0,0,0.5) 4px)'
-                                          }}
-                                        />
-                                      </div>
-                                    ) : (
-                                      <div
-                                        className="w-5 h-5 rounded-md shadow-2xs border"
-                                        style={{
-                                          backgroundColor: item.color,
-                                          borderColor:
-                                            item.borderColor === 'transparent'
-                                              ? 'rgba(15, 23, 42, 0.18)'
-                                              : item.borderColor
-                                        }}
-                                      />
-                                    )}
-                                  </div>
-
-                                  {/* Details */}
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center justify-between gap-1">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="font-mono font-black text-[11px] text-slate-900 group-hover:text-emerald-700 transition-colors">
-                                          {item.code} ({item.name})
-                                        </span>
-                                      </div>
-                                      <span className="text-[9px] font-mono text-slate-400 shrink-0">
-                                        {item.color}
-                                      </span>
-                                    </div>
-                                    <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
-                                      Warna: <span className="font-semibold text-slate-800">{item.colorLabel}</span>
-                                      {item.patternLabel && ` • ${item.patternLabel}`}
-                                    </div>
-                                    <div className="text-[9px] text-slate-400 mt-0.5 leading-tight flex items-center justify-between">
-                                      <span>{item.description}</span>
-                                      {(polaRuangCounts[item.code] || item.featureCount) ? (
-                                        <span className="font-mono text-emerald-800 bg-emerald-100/80 px-1.5 py-0.2 rounded ml-1 shrink-0">
-                                          {polaRuangCounts[item.code] || item.featureCount} zona
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                        </div>
-                      </div>
-
-                      {/* BAGIAN B: LEGENDA KAWASAN BUDIDAYA */}
-                      <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2.5">
-                        <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                          <div>
-                            <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 flex items-center gap-1.5">
-                              <span>B. Legenda Kawasan Budidaya</span>
-                            </h4>
-                            <span className="text-[10px] text-slate-500">Warna / Simbol Pemanfaatan, Produksi & Permukiman</span>
-                          </div>
-                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 bg-amber-100 text-amber-800 rounded-full">
-                            {POLA_RUANG_BUDIDAYA_STANDAR.length} Simbol
-                          </span>
-                        </div>
-
-                        <div className="space-y-2">
-                          {POLA_RUANG_BUDIDAYA_STANDAR
-                            .filter((item) => {
-                              if (!polaRuangSearch) return true;
-                              const q = polaRuangSearch.toLowerCase();
-                              return (
-                                item.code.toLowerCase().includes(q) ||
-                                item.name.toLowerCase().includes(q) ||
-                                item.colorLabel.toLowerCase().includes(q) ||
-                                Boolean(
-                                  item.subcategories?.some(
-                                    (s) =>
-                                      s.code.toLowerCase().includes(q) ||
-                                      s.name.toLowerCase().includes(q)
-                                  )
-                                )
-                              );
-                            })
-                            .map((item) => {
-                              const isSelected =
-                                selectedPolaCodeFilter === item.code ||
-                                Boolean(item.subcategories?.some((s) => s.code === selectedPolaCodeFilter));
-                              return (
-                                <div
-                                  key={item.code}
-                                  onClick={() => {
-                                    soundEffects.playClick();
-                                    if (!showPolaRuang) enablePolaRuangLayer();
-                                    setSelectedPolaCodeFilter(isSelected ? null : item.code);
-                                  }}
-                                  className={`p-2 rounded-xl border transition-all cursor-pointer group flex items-start gap-2.5 ${
-                                    isSelected
-                                      ? 'bg-amber-50 border-amber-500 shadow-xs'
-                                      : 'border-slate-100 hover:border-amber-200 hover:bg-slate-50'
-                                  }`}
-                                >
-                                  {/* Symbol Swatch */}
-                                  <div className="shrink-0 mt-0.5">
-                                    {item.icon ? (
-                                      <div
-                                        className="w-5 h-5 rounded-md flex items-center justify-center text-xs shadow-2xs border border-amber-600 bg-amber-400 text-slate-950 font-bold"
-                                      >
-                                        {item.icon}
-                                      </div>
-                                    ) : item.patternLabel ? (
-                                      <div
-                                        className="w-5 h-5 rounded-md border-2 relative overflow-hidden shadow-2xs"
-                                        style={{
-                                          backgroundColor: item.color,
-                                          borderColor: item.borderColor
-                                        }}
-                                      >
-                                        <div
-                                          className="absolute inset-0 opacity-30"
-                                          style={{
-                                            backgroundImage:
-                                              'repeating-linear-gradient(-45deg, transparent, transparent 2px, rgba(0,0,0,0.6) 2px, rgba(0,0,0,0.6) 4px)'
-                                          }}
-                                        />
-                                      </div>
-                                    ) : (
-                                      <div
-                                        className="w-5 h-5 rounded-md shadow-2xs border"
-                                        style={{
-                                          backgroundColor: item.color,
-                                          borderColor:
-                                            item.borderColor === 'transparent'
-                                              ? 'rgba(15, 23, 42, 0.18)'
-                                              : item.borderColor
-                                        }}
-                                      />
-                                    )}
-                                  </div>
-
-                                  {/* Details */}
-                                  <div className="flex-1 min-w-0">
-                                    <div className="flex items-center justify-between gap-1">
-                                      <div className="flex items-center gap-1.5 flex-wrap">
-                                        <span className="font-mono font-black text-[11px] text-slate-900 group-hover:text-amber-700 transition-colors">
-                                          {item.code} ({item.name})
-                                        </span>
-                                      </div>
-                                      <span className="text-[9px] font-mono text-slate-400 shrink-0">
-                                        {item.color}
-                                      </span>
-                                    </div>
-
-                                    {/* Sub-categories (e.g. HPT & HP under KHP) */}
-                                    {item.subcategories && (
-                                      <div className="mt-1 flex items-center gap-2 pl-1 border-l-2 border-emerald-300 py-0.5 flex-wrap">
-                                        {item.subcategories.map((sub) => {
-                                          const isSubSelected = selectedPolaCodeFilter === sub.code;
-                                          return (
-                                            <button
-                                              key={sub.code}
-                                              type="button"
-                                              onClick={(ev) => {
-                                                ev.stopPropagation();
-                                                soundEffects.playClick();
-                                                if (!showPolaRuang) enablePolaRuangLayer();
-                                                setSelectedPolaCodeFilter(isSubSelected ? null : sub.code);
-                                              }}
-                                              className={`flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-md border transition-colors cursor-pointer ${
-                                                isSubSelected
-                                                  ? 'bg-emerald-100 border-emerald-500 text-emerald-950'
-                                                  : 'border-transparent hover:bg-slate-100'
-                                              }`}
-                                            >
-                                              <span
-                                                className="w-3 h-3 rounded-xs border border-black/20 inline-block"
-                                                style={{ backgroundColor: sub.color }}
-                                              />
-                                              <span className="font-mono font-bold text-slate-800">{sub.code}</span>
-                                              {(polaRuangCounts[sub.code] || sub.featureCount) ? (
-                                                <span className="text-slate-500 font-mono text-[9px]">({polaRuangCounts[sub.code] || sub.featureCount} zona)</span>
-                                              ) : null}
-                                            </button>
-                                          );
-                                        })}
-                                      </div>
-                                    )}
-
-                                    <div className="text-[10px] text-slate-600 mt-0.5 font-medium">
-                                      Warna: <span className="font-semibold text-slate-800">{item.colorLabel}</span>
-                                      {item.patternLabel && ` • ${item.patternLabel}`}
-                                    </div>
-                                    <div className="text-[9px] text-slate-400 mt-0.5 leading-tight flex items-center justify-between">
-                                      <span>{item.description}</span>
-                                      {(polaRuangCounts[item.code] || item.featureCount) ? (
-                                        <span className="font-mono text-slate-700 bg-slate-100 px-1.5 py-0.2 rounded ml-1 shrink-0">
-                                          {polaRuangCounts[item.code] || item.featureCount} zona
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  </div>
-                                </div>
-                              );
-                            })}
-                        </div>
-                      </div>
-
-                      {/* Quick Map Controls for Pola Ruang */}
-                      <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex flex-col gap-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-slate-800">
-                            Layer Pola Ruang pada Peta
-                          </span>
-                          <button
-                            onClick={() => {
-                              soundEffects.playClick();
-                              if (showPolaRuang) {
-                                setShowPolaRuang(false);
-                              } else {
-                                enablePolaRuangLayer();
-                              }
-                            }}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs ${
-                              showPolaRuang
-                                ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
-                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            }`}
-                          >
-                            {showPolaRuang ? 'Layer Aktif ✓' : 'Tampilkan Layer'}
-                          </button>
-                        </div>
-
-                        {showPolaRuang && (
-                          <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-3">
-                            <span className="text-[10px] text-slate-600 font-medium">Transparansi Poligon:</span>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="range"
-                                min="0.1"
-                                max="1"
-                                step="0.05"
-                                value={polaRuangOpacity}
-                                onChange={(e) => setPolaRuangOpacity(Number(e.target.value))}
-                                className="w-24 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-emerald-600"
-                              />
-                              <span className="text-[10px] font-mono text-slate-600 w-8 text-right">
-                                {Math.round(polaRuangOpacity * 100)}%
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-
-                  {/* -------------------------------------------------------------
-                      3. LEGENDA STRUKTUR RUANG (SESUAI DOKUMEN RTRW & STANDAR KARTOGRAFI)
-                     ------------------------------------------------------------- */}
-                  {activeLegendSubtab === 'struktur_ruang' && (
-                    <div className="space-y-4 animate-in fade-in duration-150">
-                      {/* Header / Compliance Card */}
-                      <div className="bg-indigo-50/90 p-3.5 rounded-2xl border border-indigo-200 shadow-2xs">
-                        <div className="flex items-start gap-2.5">
-                          <Network className="w-4 h-4 text-indigo-700 shrink-0 mt-0.5" />
-                          <div className="text-[11px] leading-relaxed text-indigo-950">
-                            <strong>Standar Visual Peta Struktur Ruang RTRW 2021–2041</strong>
-                            <p className="text-indigo-800 text-[10px] mt-0.5">
-                              Memuat sistem perkotaan hierarki pusat pelayanan (simbol segitiga), jaringan transportasi darat/laut, energi, telekomunikasi, sumber daya air, dan prasarana lingkungan.
-                            </p>
-                          </div>
-                        </div>
-
-                        {/* Search Bar */}
-                        <div className="mt-3 relative">
-                          <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-2.5" />
-                          <input
-                            type="text"
-                            placeholder="Cari pusat pelayanan, jalan, energi, SDA..."
-                            value={strukturRuangSearch}
-                            onChange={(e) => setStrukturRuangSearch(e.target.value)}
-                            className="w-full bg-white pl-8 pr-7 py-1.5 text-[11px] rounded-xl border border-indigo-200 text-slate-800 focus:outline-none focus:ring-1 focus:ring-indigo-500"
-                          />
-                          {strukturRuangSearch && (
-                            <button
-                              onClick={() => setStrukturRuangSearch('')}
-                              className="absolute right-2 top-2 text-slate-400 hover:text-slate-600"
-                            >
-                              <X className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* 1. SISTEM PERKOTAAN (PUSAT PELAYANAN) - SIMBOL SEGITIGA BERWARNA-WARNI */}
-                      <div className="border border-indigo-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2.5">
-                        <div className="flex items-center justify-between border-b border-indigo-100 pb-2">
-                          <div>
-                            <h4 className="font-bold text-[11px] uppercase tracking-wide text-indigo-950">
-                              1. Sistem Perkotaan (Pusat Pelayanan)
-                            </h4>
-                            <span className="text-[10px] text-indigo-700">Ditandai dengan simbol segitiga berwarna-warni pada peta</span>
-                          </div>
-                          <span className="text-[9px] font-mono font-bold px-2 py-0.5 bg-indigo-100 text-indigo-800 rounded-full">
-                            3 Simbol Segitiga
-                          </span>
-                        </div>
-
-                        <ul className="space-y-2 text-[11px] text-slate-800">
-                          {/* PKL */}
-                          <li className="p-2 rounded-xl border border-red-100 bg-red-50/40 hover:bg-red-50 transition-colors flex items-start gap-2.5">
-                            <div className="shrink-0 mt-0.5 flex flex-col items-center">
-                              <svg width="22" height="22" viewBox="0 0 24 24" className="drop-shadow-xs">
-                                <polygon points="12,2 23,21 1,21" fill="#EF4444" stroke="#ffffff" strokeWidth="2" />
-                              </svg>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between">
-                                <strong className="text-red-900 block font-bold">
-                                  PKL (Pusat Kegiatan Lokal)
-                                </strong>
-                                <span className="text-[9px] font-mono text-red-600 font-bold bg-white px-1.5 py-0.5 rounded border border-red-200">
-                                  Segitiga Merah
-                                </span>
-                              </div>
-                              <span className="text-[10px] text-slate-600 block mt-0.5">
-                                Meliputi <strong>Perkotaan Purworejo dan Perkotaan Kutoarjo</strong> sebagai pusat pemerintahan, perdagangan jasa, dan layanan kabupaten.
-                              </span>
-                            </div>
-                          </li>
-
-                          {/* PPK */}
-                          <li className="p-2 rounded-xl border border-blue-100 bg-blue-50/40 hover:bg-blue-50 transition-colors flex items-start gap-2.5">
-                            <div className="shrink-0 mt-0.5 flex flex-col items-center">
-                              <svg width="20" height="20" viewBox="0 0 24 24" className="drop-shadow-xs">
-                                <polygon points="12,2 23,21 1,21" fill="#3B82F6" stroke="#ffffff" strokeWidth="2" />
-                              </svg>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between">
-                                <strong className="text-blue-900 block font-bold">
-                                  PPK (Pusat Pelayanan Kawasan)
-                                </strong>
-                                <span className="text-[9px] font-mono text-blue-600 font-bold bg-white px-1.5 py-0.5 rounded border border-blue-200">
-                                  Segitiga Biru
-                                </span>
-                              </div>
-                              <span className="text-[10px] text-slate-600 block mt-0.5">
-                                Meliputi <strong>Purwodadi, Grabag, Kemiri–Pituruh, Bruno, dan Bener</strong> untuk melayani skala antar-kecamatan.
-                              </span>
-                            </div>
-                          </li>
-
-                          {/* PPL */}
-                          <li className="p-2 rounded-xl border border-emerald-100 bg-emerald-50/40 hover:bg-emerald-50 transition-colors flex items-start gap-2.5">
-                            <div className="shrink-0 mt-0.5 flex flex-col items-center">
-                              <svg width="18" height="18" viewBox="0 0 24 24" className="drop-shadow-xs">
-                                <polygon points="12,2 23,21 1,21" fill="#10B981" stroke="#ffffff" strokeWidth="2" />
-                              </svg>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between">
-                                <strong className="text-emerald-900 block font-bold">
-                                  PPL (Pusat Pelayanan Lingkungan)
-                                </strong>
-                                <span className="text-[9px] font-mono text-emerald-600 font-bold bg-white px-1.5 py-0.5 rounded border border-emerald-200">
-                                  Segitiga Hijau
-                                </span>
-                              </div>
-                              <span className="text-[10px] text-slate-600 block mt-0.5">
-                                Tersebar di pusat lingkungan seperti <strong>Butuh, Ngombol, Bagelen, Kaligesing, Gebang, dan Banyuurip</strong>.
-                              </span>
-                            </div>
-                          </li>
-                        </ul>
-                      </div>
-
-                      {/* 2. SISTEM JARINGAN PRASARANA */}
-                      <div className="space-y-3">
-                        {/* A. Sistem Jaringan Transportasi */}
-                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
-                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
-                            A. Sistem Jaringan Transportasi
-                          </h4>
-                          <ul className="space-y-2 text-[11px] text-slate-800">
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-1.5 bg-[#dc2626] rounded-xs shrink-0 shadow-2xs" />
-                                <span>Jalan Arteri Primer</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Merah tebal</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-1 bg-[#ea580c] rounded-xs shrink-0 shadow-2xs" />
-                                <span>Jalan Kolektor Primer</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Oranye tebal</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-1 bg-[#f59e0b] rounded-xs shrink-0" />
-                                <span>Jalan Kolektor Sekunder</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Amber</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 bg-[#eab308] rounded-xs shrink-0" />
-                                <span>Jalan Lokal Primer</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Kuning emas</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 bg-[#ca8a04] rounded-xs shrink-0" />
-                                <span>Jalan Lokal Sekunder</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Kuning tipis</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#16a34a] shrink-0" />
-                                <span>Jalan Strategis</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Hijau</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 bg-[#64748b] rounded-xs shrink-0" />
-                                <span>Jalan Lingkungan Sekunder</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Abu-abu</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#7c3aed] shrink-0" />
-                                <span>Jalan Khusus</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Ungu</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#0f172a] shrink-0" />
-                                <span>Jaringan Jalur Kereta Api Antarkota</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Hitam</span>
-                            </li>
-                          </ul>
-                        </div>
-
-                        {/* B. Jaringan Transportasi Laut */}
-                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
-                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
-                            B. Jaringan Transportasi Pesisir
-                          </h4>
-                          <ul className="space-y-2 text-[11px] text-slate-800">
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#2563eb] shrink-0" />
-                                <span>Alur Pelayaran Nelayan</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Garis putus-putus Biru</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-blue-600 text-white text-[11px] flex items-center justify-center rounded-full border border-white shadow-2xs shrink-0">⚓</div>
-                                <span>Pelabuhan Perikanan Pantai (PPI)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">PPI Kertojayan Grabag</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-3.5 h-3.5 bg-black rounded-xs border border-white shadow-2xs shrink-0 ml-0.5" />
-                                <span>Prasarana Penunjang Pesisir</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Perikanan & industri selatan</span>
-                            </li>
-                          </ul>
-                        </div>
-
-                        {/* C. Jaringan Energi */}
-                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
-                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
-                            C. Jaringan Energi
-                          </h4>
-                          <ul className="space-y-2 text-[11px] text-slate-800">
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-1 bg-[#dc2626] rounded-xs shrink-0 shadow-2xs" />
-                                <span>SUTT (Saluran Udara Tegangan Tinggi 150 kV)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Garis lurus Merah</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 bg-[#2563eb] rounded-xs shrink-0" />
-                                <span>SUTM (Saluran Udara Tegangan Menengah)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Garis lurus Biru</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-4 h-4 bg-amber-400 border border-red-600 rounded-xs shrink-0 flex items-center justify-center text-[8px] font-bold">GI</div>
-                                <span>Gardu Induk Purworejo 150 kV</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Ikon kotak Kuning/Merah</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-amber-400 text-black text-[11px] flex items-center justify-center rounded-full border border-white shadow-2xs font-bold shrink-0">⚡</div>
-                                <span>Pembangkit Energi Baru & Hidro</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">PLTM/PLTA Bendungan Bener</span>
-                            </li>
-                          </ul>
-                        </div>
-
-                        {/* D. Jaringan Telekomunikasi */}
-                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
-                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
-                            D. Jaringan Telekomunikasi
-                          </h4>
-                          <ul className="space-y-2 text-[11px] text-slate-800">
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#16a34a] shrink-0" />
-                                <span>Jaringan Tetap (Serat Optik)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Garis putus-putus Hijau</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-red-600 text-white text-[11px] flex items-center justify-center rounded-full border border-white shadow-2xs shrink-0">🗼</div>
-                                <span>Menara BTS (Jaringan Bergerak)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Ikon menara Merah</span>
-                            </li>
-                          </ul>
-                        </div>
-
-                        {/* E. Jaringan Sumber Daya Air */}
-                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
-                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
-                            E. Jaringan Sumber Daya Air
-                          </h4>
-                          <ul className="space-y-2 text-[11px] text-slate-800">
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-1.5 bg-[#0284c7] rounded-xs shrink-0 shadow-2xs" />
-                                <span>Jaringan Irigasi Primer</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">DI Wadaslintang, Kedung Putri</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 bg-[#38bdf8] rounded-xs shrink-0" />
-                                <span>Jaringan Irigasi Sekunder</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Garis biru tipis</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#0ea5e9] shrink-0" />
-                                <span>Jaringan Air Baku Air Bersih (SPAM)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Garis putus-putus Biru</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-sky-600 text-white text-[11px] flex items-center justify-center rounded-md border border-white shadow-2xs shrink-0">🌊</div>
-                                <span>Bendungan</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">PSN Bendungan Bener</span>
-                            </li>
-                          </ul>
-                        </div>
-
-                        {/* F. Jaringan Prasarana Lainnya */}
-                        <div className="border border-slate-200 rounded-2xl p-3.5 bg-white shadow-2xs space-y-2">
-                          <h4 className="font-bold text-[11px] uppercase tracking-wide text-slate-900 border-b border-slate-100 pb-1.5">
-                            F. Jaringan Prasarana Lainnya
-                          </h4>
-                          <ul className="space-y-2 text-[11px] text-slate-800">
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-stone-700 text-white text-[11px] flex items-center justify-center rounded-md border border-white shadow-2xs shrink-0">🗑️</div>
-                                <span>TPA (Tempat Pemrosesan Akhir Sampah)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Kab. Purworejo</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-cyan-700 text-white text-[11px] flex items-center justify-center rounded-md border border-white shadow-2xs shrink-0">💧</div>
-                                <span>IPAL (Instalasi Pengolahan Air Limbah)</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Ikon khusus sanitasi</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-5 h-5 bg-amber-500 text-black text-[11px] font-bold flex items-center justify-center rounded-md border border-black shadow-2xs shrink-0">☣️</div>
-                                <span>Sistem Pengelolaan Limbah B3</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Kabupaten Purworejo</span>
-                            </li>
-                            <li className="flex items-center justify-between gap-2">
-                              <div className="flex items-center gap-2.5">
-                                <div className="w-8 h-0.5 border-t-2 border-dashed border-[#f97316] shrink-0" />
-                                <span>Jalur Evakuasi Bencana</span>
-                              </div>
-                              <span className="text-[9px] font-mono text-slate-500">Putus-putus Oranye/Merah</span>
-                            </li>
-                          </ul>
-                        </div>
-                      </div>
-
-                      {/* Quick Map Controls for Struktur Ruang */}
-                      <div className="bg-slate-50 p-3.5 rounded-2xl border border-slate-200 flex flex-col gap-2.5">
-                        <div className="flex items-center justify-between">
-                          <span className="text-[11px] font-bold text-slate-800">
-                            Layer Struktur Ruang pada Peta
-                          </span>
-                          <button
-                            onClick={() => {
-                              soundEffects.playClick();
-                              const next = !showStrukturRuang;
-                              setShowStrukturRuang(next);
-                              if (next && !showStrukturTransportasi && !showStrukturPerkotaan) {
-                                setShowStrukturTransportasi(true);
-                                setShowStrukturPerkotaan(true);
-                              }
-                            }}
-                            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer shadow-2xs ${
-                              showStrukturRuang
-                                ? 'bg-indigo-600 hover:bg-indigo-700 text-white'
-                                : 'bg-slate-200 text-slate-700 hover:bg-slate-300'
-                            }`}
-                          >
-                            {showStrukturRuang ? 'Layer Aktif ✓' : 'Tampilkan Layer'}
-                          </button>
-                        </div>
-
-                        {showStrukturRuang && (
-                          <div className="pt-2 border-t border-slate-200/80 flex items-center justify-between gap-3">
-                            <span className="text-[10px] text-slate-600 font-medium">Transparansi Jaringan:</span>
-                            <div className="flex items-center gap-2">
-                              <input
-                                type="range"
-                                min="0.1"
-                                max="1"
-                                step="0.05"
-                                value={strukturRuangOpacity}
-                                onChange={(e) => setStrukturRuangOpacity(Number(e.target.value))}
-                                className="w-24 h-1.5 bg-slate-300 rounded-lg appearance-none cursor-pointer accent-indigo-600"
-                              />
-                              <span className="text-[10px] font-mono text-slate-600 w-8 text-right">
-                                {Math.round(strukturRuangOpacity * 100)}%
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {/* =================================================================
                   TAB 4: BASEMAP (MATCHING REFERENCE IMAGE 1 & 2)
                  ================================================================= */}
               {activeDrawer === 'basemap' && (
@@ -4633,20 +3804,20 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
                     <span className="text-[10px] text-slate-500">Foto Udara Resolusi Tinggi</span>
                   </div>
 
-                  {/* Basemap 3: Positron (Minimalis Bersih) */}
+                  {/* Basemap 3: CSRT 2021 (PMTiles + Transisi Otomatis Esri Imagery) */}
                   <div
-                    onClick={() => handleChangeBasemap('positron')}
+                    onClick={() => handleChangeBasemap('csrt2021')}
                     className={`p-3 rounded-2xl border transition-all cursor-pointer text-left ${
-                      selectedBasemap === 'positron'
+                      selectedBasemap === 'csrt2021'
                         ? 'border-blue-600 bg-blue-50/50 ring-2 ring-blue-600/20'
                         : 'border-slate-200 hover:border-slate-300 bg-white'
                     }`}
                   >
-                    <div className="h-16 rounded-xl bg-slate-100 text-slate-600 mb-2 flex items-center justify-center font-bold text-xs overflow-hidden border border-slate-300">
-                      Positron Bersih
+                    <div className="h-16 rounded-xl bg-emerald-950 text-emerald-100 mb-2 flex items-center justify-center font-bold text-xs overflow-hidden border border-emerald-800">
+                      CSRT 2021
                     </div>
-                    <span className="font-bold text-slate-900 block text-xs">CartoDB Light</span>
-                    <span className="text-[10px] text-slate-500">Minimalis & Kontras Poligon</span>
+                    <span className="font-bold text-slate-900 block text-xs">CSRT 2021</span>
+                    <span className="text-[10px] text-slate-500">PMTiles Ultra Tajam (Z19–22)</span>
                   </div>
 
                   {/* Basemap 4: Topo */}

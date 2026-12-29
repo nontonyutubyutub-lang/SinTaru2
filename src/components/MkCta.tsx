@@ -1,6 +1,6 @@
 import React from 'react';
 import { soundEffects } from '../utils/audio';
-import { Compass, Calculator, ArrowRight } from 'lucide-react';
+import { Compass, Calculator, ArrowRight, PlayCircle, ExternalLink } from 'lucide-react';
 
 interface MkCtaProps {
   onOpenKkprCalc: () => void;
@@ -25,33 +25,45 @@ export const MkCta: React.FC<MkCtaProps> = ({ onOpenKkprCalc, onOpenCekItr }) =>
             <p className="font-onest text-sm sm:text-base text-[#D8C7DE] leading-relaxed mb-6 sm:mb-8">
               Periksa peruntukan pola ruang RTRW dan RDTR langsung pada peta interaktif menggunakan klik lokasi atau input koordinat geografis.
             </p>
+          </div>
 
-            <div className="flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 sm:gap-4">
-              <button
-                type="button"
-                onClick={() => {
-                  soundEffects.playClick();
-                  onOpenCekItr();
-                }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-[#15803D] hover:bg-[#166534] text-white font-onest font-bold text-sm sm:text-lg px-5 sm:px-8 py-3.5 sm:py-4 rounded-xl transition-colors cursor-pointer min-h-[48px]"
-              >
-                <Compass className="w-5 h-5 shrink-0" />
-                <span>Cek ITR Sekarang</span>
-                <ArrowRight className="w-5 h-5 shrink-0" />
-              </button>
+          <div className="relative z-10 flex flex-col sm:flex-row flex-wrap items-stretch sm:items-center gap-3 sm:gap-4">
+            <button
+              type="button"
+              onClick={() => {
+                soundEffects.playClick();
+                onOpenCekItr();
+              }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-3 bg-[#15803D] hover:bg-[#166534] text-white font-onest font-bold text-sm sm:text-lg px-5 sm:px-8 py-3.5 sm:py-4 rounded-xl transition-colors cursor-pointer min-h-[48px]"
+            >
+              <Compass className="w-5 h-5 shrink-0" />
+              <span>Cek ITR Sekarang</span>
+              <ArrowRight className="w-5 h-5 shrink-0" />
+            </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  soundEffects.playClick();
-                  onOpenKkprCalc();
-                }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm sm:text-base px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl transition-colors cursor-pointer min-h-[48px]"
-              >
-                <Calculator className="w-4 h-4 text-[#4ADE80] shrink-0" />
-                <span>Simulasi Intensitas Bangunan</span>
-              </button>
-            </div>
+            <button
+              type="button"
+              onClick={() => {
+                soundEffects.playClick();
+                onOpenKkprCalc();
+              }}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm sm:text-base px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl transition-colors cursor-pointer min-h-[48px]"
+            >
+              <Calculator className="w-4 h-4 text-[#4ADE80] shrink-0" />
+              <span>Simulasi Intensitas Bangunan</span>
+            </button>
+
+            <a
+              href="https://www.youtube.com/watch?v=ybITnqc9IvY"
+              target="_blank"
+              rel="noopener noreferrer"
+              onClick={() => soundEffects.playClick()}
+              className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-white/10 hover:bg-white/15 border border-white/20 text-white font-semibold text-sm sm:text-base px-5 sm:px-6 py-3.5 sm:py-4 rounded-xl transition-colors cursor-pointer min-h-[48px]"
+            >
+              <PlayCircle className="w-4 h-4 text-[#4ADE80] shrink-0" />
+              <span>Tutorial membuat Polygon PKKPR</span>
+              <ExternalLink className="w-3.5 h-3.5 text-white/70 shrink-0" />
+            </a>
           </div>
         </div>
       </div>
