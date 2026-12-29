@@ -98,7 +98,177 @@ interface CsrtTileImageElement extends HTMLImageElement {
   _csrtAbort?: AbortController;
   _csrtObjectUrl?: string;
   _csrtFinishLoading?: () => void;
+  _csrtTriedDataUrl?: boolean;
 }
+
+const formatPmtilesError = (err: unknown, phase: string): string => {
+  if (err instanceof Error) {
+    const msg = err.message || err.name;
+    if (/failed to fetch|networkerror|load failed/i.test(msg)) {
+      return `${phase}: Failed to fetch (CORS / jaringan / ekstensi browser memblokir)`;
+    }
+    return `${phase}: ${msg}`;
+  }
+  return `${phase}: Gagal memuat data CSRT21`;
+};
+
+const inferRangePhase = (offset: number, length: number): string => {
+  if (offset === 0 && length <= 16384) return 'Header';
+  if (offset > 0 && offset < 500000) return 'Direktori';
+  return 'Tile';
+};
+
+/**
+ * FetchSource kustom tanpa paksaan cache: "no-store" khusus Chrome Windows
+ * dan tanpa loop ETagMismatch bila server/proxy memodifikasi ETag.
+ */
+class SafeFetchSource implements pmtiles.Source {
+  private url: string;
+
+  constructor(url: string) {
+    this.url = url;
+  }
+
+  getKey(): string {
+    return this.url;
+  }
+
+  async getBytes(
+    offset: number,
+    length: number,
+    signal?: AbortSignal
+  ): Promise<pmtiles.RangeResponse> {
+    const phase = inferRangePhase(offset, length);
+    const rangeEnd = offset + length - 1;
+
+    let res: Response;
+    try {
+      res = await fetch(this.url, {
+        method: 'GET',
+        mode: 'cors',
+        redirect: 'follow',
+        headers: {
+          Range: `bytes=${offset}-${rangeEnd}`,
+        },
+        signal,
+      });
+    } catch (err) {
+      if (signal?.aborted || (err instanceof Error && err.name === 'AbortError')) {
+        throw err;
+      }
+      throw new Error(formatPmtilesError(err, phase));
+    }
+
+    if (res.status === 429) {
+      throw new Error(`${phase}: HTTP 429 (Batas laju HuggingFace tercapai)`);
+    }
+    if (res.status === 403 || res.status === 404) {
+      throw new Error(`${phase}: HTTP ${res.status} (Akses file CSRT21 ditolak / tidak ditemukan)`);
+    }
+    if (res.status >= 300) {
+      throw new Error(`${phase}: HTTP ${res.status} (${res.statusText || 'Error server'})`);
+    }
+
+    const contentLengthHeader = res.headers.get('Content-Length');
+    if (
+      res.status === 200 &&
+      (!contentLengthHeader || Number(contentLengthHeader) > length)
+    ) {
+      throw new Error(`${phase}: Server tidak mendukung HTTP Byte Serving (Range)`);
+    }
+
+    const data = await res.arrayBuffer();
+    const rawEtag = res.headers.get('ETag');
+    const etag = rawEtag && !rawEtag.startsWith('W/') ? rawEtag : undefined;
+
+    return {
+      data,
+      etag,
+      cacheControl: res.headers.get('Cache-Control') || undefined,
+      expires: res.headers.get('Expires') || undefined,
+    };
+  }
+}
+
+/**
+ * Wrapper ResolvedValueCache yang:
+ * 1) TIDAK PERNAH menyimpan Promise gagal (menghindari poisoned cache permanen).
+ * 2) Meng-deduplikasi permintaan header/direktori bersamaan.
+ * 3) Tidak membatalkan unduhan header/direktori bersama saat 1 tile di-abort.
+ */
+class SafePmtilesCache implements pmtiles.Cache {
+  private inner: pmtiles.ResolvedValueCache;
+  private inflightHeaders = new Map<string, Promise<pmtiles.Header>>();
+  private inflightDirs = new Map<string, Promise<pmtiles.Entry[]>>();
+
+  constructor(maxCacheEntries = 100) {
+    this.inner = new pmtiles.ResolvedValueCache(maxCacheEntries);
+  }
+
+  getHeader(source: pmtiles.Source): Promise<pmtiles.Header> {
+    const key = source.getKey();
+    const existing = this.inflightHeaders.get(key);
+    if (existing) return existing;
+
+    const promise = this.inner.getHeader(source).finally(() => {
+      if (this.inflightHeaders.get(key) === promise) {
+        this.inflightHeaders.delete(key);
+      }
+    });
+    this.inflightHeaders.set(key, promise);
+    return promise;
+  }
+
+  getDirectory(
+    source: pmtiles.Source,
+    offset: number,
+    length: number,
+    header: pmtiles.Header
+  ): Promise<pmtiles.Entry[]> {
+    const key = `${source.getKey()}|${header.etag || ''}|${offset}|${length}`;
+    const existing = this.inflightDirs.get(key);
+    if (existing) return existing;
+
+    // Sengaja tidak meneruskan AbortSignal milik 1 tile ke fetch direktori bersama
+    const promise = this.inner
+      .getDirectory(source, offset, length, header)
+      .finally(() => {
+        if (this.inflightDirs.get(key) === promise) {
+          this.inflightDirs.delete(key);
+        }
+      });
+    this.inflightDirs.set(key, promise);
+    return promise;
+  }
+
+  async invalidate(source: pmtiles.Source): Promise<void> {
+    const key = source.getKey();
+    this.inflightHeaders.delete(key);
+    for (const dirKey of Array.from(this.inflightDirs.keys())) {
+      if (dirKey.startsWith(`${key}|`)) {
+        this.inflightDirs.delete(dirKey);
+      }
+    }
+    await this.inner.invalidate(source);
+  }
+}
+
+const createSafeCsrt21Pmtiles = (): pmtiles.PMTiles => {
+  const source = new SafeFetchSource(CSRT21_PMTILES_URL);
+  const cache = new SafePmtilesCache(100);
+  return new pmtiles.PMTiles(source, cache);
+};
+
+const arrayBufferToDataUrl = (buffer: ArrayBuffer, mimeType: string): string => {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const chunk = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...chunk);
+  }
+  return `data:${mimeType};base64,${btoa(binary)}`;
+};
 
 const detectImageMimeType = (data: ArrayBuffer): string => {
   const bytes = new Uint8Array(data);
@@ -146,6 +316,7 @@ const createCsrt21PmtilesLayer = (
   callbacks: {
     onLoadingStart: () => void;
     onLoadingEnd: () => void;
+    onTileLoaded: () => void;
     onError: (msg: string | null) => void;
   }
 ): L.GridLayer => {
@@ -204,20 +375,31 @@ const createCsrt21PmtilesLayer = (
             img.onload = null;
             img.onerror = null;
             finishLoading();
+            callbacks.onTileLoaded();
             callbacks.onError(null);
             done(undefined, img);
           };
 
           img.onerror = () => {
-            img.onload = null;
-            img.onerror = null;
-            img.style.display = 'none';
             if (img._csrtObjectUrl) {
               URL.revokeObjectURL(img._csrtObjectUrl);
               img._csrtObjectUrl = undefined;
             }
+            // Fallback otomatis ke data: URL base64 jika CSP memblokir img-src blob:
+            if (!img._csrtTriedDataUrl && !ac.signal.aborted) {
+              img._csrtTriedDataUrl = true;
+              try {
+                img.src = arrayBufferToDataUrl(res.data, mimeType);
+                return;
+              } catch {
+                // lanjut ke laporan error di bawah
+              }
+            }
+            img.onload = null;
+            img.onerror = null;
+            img.style.display = 'none';
             finishLoading();
-            callbacks.onError('Gagal mendekode sebagian tile CSRT21.');
+            callbacks.onError('Decode: Gagal mendekode gambar JPEG tile CSRT21');
             done(new Error('Gagal mendekode tile CSRT21'), img);
           };
 
@@ -232,10 +414,15 @@ const createCsrt21PmtilesLayer = (
             done(undefined, img);
             return;
           }
-          console.warn('Gagal memuat tile CSRT21:', { z, x, y, err });
+          const detail = formatPmtilesError(err, 'Tile');
+          console.warn('Gagal memuat tile CSRT21:', { z, x, y, detail, err });
           img.style.display = 'none';
-          callbacks.onError('Gagal memuat sebagian tile CSRT21 dari server.');
-          done(err instanceof Error ? err : new Error('Gagal memuat tile CSRT21'), img);
+          callbacks.onError(
+            err instanceof Error && /^(Header|Direktori|Tile):/.test(err.message)
+              ? err.message
+              : detail
+          );
+          done(err instanceof Error ? err : new Error(detail), img);
         });
 
       return img;
@@ -617,8 +804,11 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [currentZoom, setCurrentZoom] = useState<number>(11);
   const [isZoomingToCsrt, setIsZoomingToCsrt] = useState<boolean>(false);
   const [csrtLoadingTiles, setCsrtLoadingTiles] = useState<number>(0);
+  const [csrtLoadedTiles, setCsrtLoadedTiles] = useState<number>(0);
   const [csrtTileError, setCsrtTileError] = useState<string | null>(null);
   const csrtLoadingCountRef = useRef<number>(0);
+  const csrtLoadedCountRef = useRef<number>(0);
+  const csrtLayerRef = useRef<L.GridLayer | null>(null);
 
   // Layer Controls State (Administrasi: Batas Desa & Label Nama Desa)
   const [showAdministrasi, setShowAdministrasi] = useState<boolean>(true);
@@ -989,7 +1179,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       setCurrentZoom(nextZoom);
       if (nextZoom < 19) {
         csrtLoadingCountRef.current = 0;
+        csrtLoadedCountRef.current = 0;
         setCsrtLoadingTiles(0);
+        setCsrtLoadedTiles(0);
         setCsrtTileError(null);
       }
     };
@@ -2194,9 +2386,17 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
 
   const getCsrt21Pmtiles = () => {
     if (!pmtilesInstanceRef.current) {
-      pmtilesInstanceRef.current = new pmtiles.PMTiles(CSRT21_PMTILES_URL);
+      pmtilesInstanceRef.current = createSafeCsrt21Pmtiles();
     }
     return pmtilesInstanceRef.current;
+  };
+
+  const resetCsrtStatus = () => {
+    csrtLoadingCountRef.current = 0;
+    csrtLoadedCountRef.current = 0;
+    setCsrtLoadingTiles(0);
+    setCsrtLoadedTiles(0);
+    setCsrtTileError(null);
   };
 
   const clearBasemapLayers = (map: L.Map) => {
@@ -2210,6 +2410,7 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       }
     });
     basemapLayersRef.current = [];
+    csrtLayerRef.current = null;
     if (tileLayerRef.current) {
       try {
         if (map.hasLayer(tileLayerRef.current)) {
@@ -2220,9 +2421,58 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       }
       tileLayerRef.current = null;
     }
-    csrtLoadingCountRef.current = 0;
-    setCsrtLoadingTiles(0);
-    setCsrtTileError(null);
+    resetCsrtStatus();
+  };
+
+  const mountCsrt21Layer = (map: L.Map): L.GridLayer => {
+    ensureCsrt21Pane(map);
+    const p = getCsrt21Pmtiles();
+    const csrtLayer = createCsrt21PmtilesLayer(p, {
+      onLoadingStart: () => {
+        csrtLoadingCountRef.current += 1;
+        setCsrtLoadingTiles(csrtLoadingCountRef.current);
+      },
+      onLoadingEnd: () => {
+        csrtLoadingCountRef.current = Math.max(0, csrtLoadingCountRef.current - 1);
+        setCsrtLoadingTiles(csrtLoadingCountRef.current);
+      },
+      onTileLoaded: () => {
+        csrtLoadedCountRef.current += 1;
+        setCsrtLoadedTiles(csrtLoadedCountRef.current);
+      },
+      onError: (msg) => {
+        setCsrtTileError(msg);
+      },
+    }).addTo(map);
+    csrtLayerRef.current = csrtLayer;
+    return csrtLayer;
+  };
+
+  const handleRetryCsrt21 = () => {
+    soundEffects.playClick();
+    const map = mapInstanceRef.current;
+    if (!isMapAlive(map)) return;
+
+    // Buang instance & cache lama agar request HTTP baru benar-benar terkirim
+    pmtilesInstanceRef.current = createSafeCsrt21Pmtiles();
+    resetCsrtStatus();
+
+    const oldLayer = csrtLayerRef.current;
+    if (oldLayer) {
+      try {
+        if (map.hasLayer(oldLayer)) {
+          map.removeLayer(oldLayer);
+        }
+      } catch {
+        // abaikan
+      }
+      basemapLayersRef.current = basemapLayersRef.current.filter((l) => l !== oldLayer);
+      csrtLayerRef.current = null;
+    }
+
+    const freshLayer = mountCsrt21Layer(map);
+    basemapLayersRef.current = [...basemapLayersRef.current, freshLayer];
+    freshLayer.redraw();
   };
 
   // Change Basemap
@@ -2252,21 +2502,8 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         zIndex: 2,
       }).addTo(map);
 
-      // c. Custom PMTiles GridLayer CSRT21 dengan MIME image/jpeg eksplisit di csrt21Pane (zIndex: 205)
-      const p = getCsrt21Pmtiles();
-      const csrtLayer = createCsrt21PmtilesLayer(p, {
-        onLoadingStart: () => {
-          csrtLoadingCountRef.current += 1;
-          setCsrtLoadingTiles(csrtLoadingCountRef.current);
-        },
-        onLoadingEnd: () => {
-          csrtLoadingCountRef.current = Math.max(0, csrtLoadingCountRef.current - 1);
-          setCsrtLoadingTiles(csrtLoadingCountRef.current);
-        },
-        onError: (msg) => {
-          setCsrtTileError(msg);
-        },
-      }).addTo(map);
+      // c. Custom PMTiles GridLayer CSRT21 dengan SafeFetchSource, cache anti-poison & MIME image/jpeg
+      const csrtLayer = mountCsrt21Layer(map);
 
       basemapLayersRef.current = [satelitUtama, satelitFallback, csrtLayer];
       tileLayerRef.current = satelitUtama;
@@ -2312,6 +2549,12 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       const centerLon = Number.isFinite(header.centerLon) ? header.centerLon : 110.0153;
       map.setView([centerLat, centerLon], 19, { animate: true });
     } catch (err) {
+      const detail = formatPmtilesError(err, 'Header');
+      setCsrtTileError(
+        err instanceof Error && /^(Header|Direktori|Tile):/.test(err.message)
+          ? err.message
+          : detail
+      );
       console.warn('Gagal memuat header CSRT21 PMTiles, menggunakan koordinat Purworejo:', err);
       if (isMapAlive(map)) {
         map.setView([-7.7075, 110.0153], 19, { animate: true });
@@ -3071,57 +3314,74 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
           <div
             className={`absolute bottom-[82px] left-3 sm:bottom-[86px] sm:left-4 z-20 ${
               selectedItr || activeDrawer ? 'hidden sm:flex' : 'flex'
-            } flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-md max-w-[calc(100%-24px)] sm:max-w-none`}
+            } flex-col items-start gap-1.5 max-w-[calc(100%-24px)] sm:max-w-[420px]`}
           >
-            <span className="font-mono text-[10px] font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5 tabular-nums">
-              Z{currentZoom}
-            </span>
-            <span
-              title={currentZoom >= 19 && csrtTileError ? csrtTileError : undefined}
-              className={`inline-flex items-center gap-1.5 text-[10px] font-semibold ${
-                currentZoom < 19
-                  ? 'text-slate-600'
+            <div className="flex flex-wrap items-center gap-1.5 bg-white/95 backdrop-blur-md border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-md">
+              <span className="font-mono text-[10px] font-bold text-slate-800 bg-slate-100 border border-slate-200 rounded-md px-1.5 py-0.5 tabular-nums">
+                Z{currentZoom}
+              </span>
+              <span
+                className={`inline-flex items-center gap-1.5 text-[10px] font-semibold ${
+                  currentZoom < 19
+                    ? 'text-slate-600'
+                    : csrtLoadingTiles > 0
+                    ? 'text-blue-700'
+                    : csrtTileError
+                    ? 'text-rose-700'
+                    : 'text-emerald-700'
+                }`}
+              >
+                {currentZoom >= 19 && csrtLoadingTiles > 0 ? (
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0 text-blue-600" />
+                ) : (
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                      currentZoom < 19
+                        ? 'bg-amber-500'
+                        : csrtTileError
+                        ? 'bg-rose-500'
+                        : 'bg-emerald-500'
+                    }`}
+                  />
+                )}
+                {currentZoom < 19
+                  ? 'Satelit Umum'
                   : csrtLoadingTiles > 0
-                  ? 'text-blue-700'
+                  ? 'Memuat CSRT21...'
                   : csrtTileError
-                  ? 'text-rose-700'
-                  : 'text-emerald-700'
-              }`}
-            >
-              {currentZoom >= 19 && csrtLoadingTiles > 0 ? (
-                <Loader2 className="w-3 h-3 animate-spin shrink-0 text-blue-600" />
-              ) : (
-                <span
-                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                    currentZoom < 19
-                      ? 'bg-amber-500'
-                      : csrtTileError
-                      ? 'bg-rose-500'
-                      : 'bg-emerald-500'
-                  }`}
-                />
-              )}
-              {currentZoom < 19
-                ? 'Satelit Umum'
-                : csrtLoadingTiles > 0
-                ? 'Memuat CSRT21...'
-                : csrtTileError
-                ? 'Gagal memuat CSRT21'
-                : 'CSRT21 Aktif'}
-            </span>
-            <button
-              type="button"
-              onClick={handleZoomToCsrt21}
-              disabled={isZoomingToCsrt}
-              className="ml-0.5 inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-[10px] font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
-            >
-              {isZoomingToCsrt ? (
-                <Loader2 className="w-3 h-3 animate-spin shrink-0" />
-              ) : (
-                <Compass className="w-3 h-3 shrink-0" />
-              )}
-              <span>Zoom ke Area CSRT21 (Z19)</span>
-            </button>
+                  ? 'Gagal memuat CSRT21'
+                  : csrtLoadedTiles > 0
+                  ? `CSRT21 Aktif (${csrtLoadedTiles})`
+                  : 'CSRT21 Aktif'}
+              </span>
+              <button
+                type="button"
+                onClick={handleZoomToCsrt21}
+                disabled={isZoomingToCsrt}
+                className="ml-0.5 inline-flex items-center gap-1 bg-blue-600 hover:bg-blue-700 disabled:bg-blue-400 text-white text-[10px] font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer whitespace-nowrap"
+              >
+                {isZoomingToCsrt ? (
+                  <Loader2 className="w-3 h-3 animate-spin shrink-0" />
+                ) : (
+                  <Compass className="w-3 h-3 shrink-0" />
+                )}
+                <span>Zoom ke Area CSRT21 (Z19)</span>
+              </button>
+            </div>
+
+            {currentZoom >= 19 && csrtTileError && (
+              <div className="w-full flex items-center justify-between gap-2 bg-rose-50/95 backdrop-blur-md border border-rose-200 text-rose-800 rounded-xl px-2.5 py-1.5 shadow-sm text-[10px] leading-snug">
+                <span className="font-mono break-words min-w-0">{csrtTileError}</span>
+                <button
+                  type="button"
+                  onClick={handleRetryCsrt21}
+                  className="inline-flex items-center gap-1 bg-rose-600 hover:bg-rose-700 text-white font-semibold px-2 py-1 rounded-lg transition-colors cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3 h-3 shrink-0" />
+                  <span>Coba Lagi</span>
+                </button>
+              </div>
+            )}
           </div>
         )}
 
