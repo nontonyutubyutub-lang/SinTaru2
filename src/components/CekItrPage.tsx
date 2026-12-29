@@ -91,6 +91,192 @@ const CSRT21_PMTILES_URL =
   'https://huggingface.co/datasets/Nontonyutub/CSRT21/resolve/main/CSRT21.pmtiles';
 const ESRI_WORLD_IMAGERY_URL =
   'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
+const CSRT21_NATIVE_ZOOM = 19;
+const CSRT21_PANE_NAME = 'csrt21Pane';
+
+interface CsrtTileImageElement extends HTMLImageElement {
+  _csrtAbort?: AbortController;
+  _csrtObjectUrl?: string;
+  _csrtFinishLoading?: () => void;
+}
+
+const detectImageMimeType = (data: ArrayBuffer): string => {
+  const bytes = new Uint8Array(data);
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  if (
+    bytes.length >= 4 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47
+  ) {
+    return 'image/png';
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return 'image/webp';
+  }
+  // Metadata CSRT21.pmtiles adalah JPEG meskipun header melaporkan tileType: 0
+  return 'image/jpeg';
+};
+
+const ensureCsrt21Pane = (map: L.Map): HTMLElement => {
+  const existing = map.getPane(CSRT21_PANE_NAME);
+  if (existing) return existing;
+  const pane = map.createPane(CSRT21_PANE_NAME);
+  // Di atas tilePane default (200), jauh di bawah overlayPane (400) & desaLabelPane (460)
+  pane.style.zIndex = '205';
+  pane.style.pointerEvents = 'none';
+  return pane;
+};
+
+const createCsrt21PmtilesLayer = (
+  source: pmtiles.PMTiles,
+  callbacks: {
+    onLoadingStart: () => void;
+    onLoadingEnd: () => void;
+    onError: (msg: string | null) => void;
+  }
+): L.GridLayer => {
+  const CsrtGridLayer = L.GridLayer.extend({
+    createTile(coords: L.Coords, done: L.DoneCallback): HTMLElement {
+      const img = document.createElement('img') as CsrtTileImageElement;
+      img.alt = '';
+      img.decoding = 'async';
+      img.setAttribute('role', 'presentation');
+
+      const ac = new AbortController();
+      img._csrtAbort = ac;
+
+      let loadingFinished = false;
+      const finishLoading = () => {
+        if (loadingFinished) return;
+        loadingFinished = true;
+        callbacks.onLoadingEnd();
+      };
+      img._csrtFinishLoading = finishLoading;
+      callbacks.onLoadingStart();
+
+      // Pastikan koordinat permintaan selalu di native zoom 19 (upscale otomatis untuk Z20–Z22)
+      let z = coords.z;
+      let x = coords.x;
+      let y = coords.y;
+      if (z > CSRT21_NATIVE_ZOOM) {
+        const scale = Math.pow(2, z - CSRT21_NATIVE_ZOOM);
+        z = CSRT21_NATIVE_ZOOM;
+        x = Math.floor(x / scale);
+        y = Math.floor(y / scale);
+      }
+
+      source
+        .getZxy(z, x, y, ac.signal)
+        .then((res) => {
+          if (ac.signal.aborted) {
+            finishLoading();
+            done(undefined, img);
+            return;
+          }
+
+          if (!res) {
+            img.style.display = 'none';
+            finishLoading();
+            done(undefined, img);
+            return;
+          }
+
+          const mimeType = detectImageMimeType(res.data);
+          const blob = new Blob([res.data], { type: mimeType });
+          const objectUrl = URL.createObjectURL(blob);
+          img._csrtObjectUrl = objectUrl;
+
+          img.onload = () => {
+            img.onload = null;
+            img.onerror = null;
+            finishLoading();
+            callbacks.onError(null);
+            done(undefined, img);
+          };
+
+          img.onerror = () => {
+            img.onload = null;
+            img.onerror = null;
+            img.style.display = 'none';
+            if (img._csrtObjectUrl) {
+              URL.revokeObjectURL(img._csrtObjectUrl);
+              img._csrtObjectUrl = undefined;
+            }
+            finishLoading();
+            callbacks.onError('Gagal mendekode sebagian tile CSRT21.');
+            done(new Error('Gagal mendekode tile CSRT21'), img);
+          };
+
+          img.src = objectUrl;
+        })
+        .catch((err: unknown) => {
+          const isAbort =
+            ac.signal.aborted ||
+            (err instanceof Error && err.name === 'AbortError');
+          finishLoading();
+          if (isAbort) {
+            done(undefined, img);
+            return;
+          }
+          console.warn('Gagal memuat tile CSRT21:', { z, x, y, err });
+          img.style.display = 'none';
+          callbacks.onError('Gagal memuat sebagian tile CSRT21 dari server.');
+          done(err instanceof Error ? err : new Error('Gagal memuat tile CSRT21'), img);
+        });
+
+      return img;
+    },
+
+    _removeTile(key: string) {
+      const tiles = (this as unknown as { _tiles?: Record<string, { el?: CsrtTileImageElement }> })._tiles;
+      const entry = tiles?.[key];
+      const el = entry?.el;
+      if (el) {
+        el.onload = null;
+        el.onerror = null;
+        if (el._csrtAbort) {
+          el._csrtAbort.abort();
+          el._csrtAbort = undefined;
+        }
+        if (el._csrtObjectUrl) {
+          URL.revokeObjectURL(el._csrtObjectUrl);
+          el._csrtObjectUrl = undefined;
+        }
+        if (el._csrtFinishLoading) {
+          el._csrtFinishLoading();
+          el._csrtFinishLoading = undefined;
+        }
+      }
+      // @ts-expect-error Leaflet internal _removeTile cleanup
+      L.GridLayer.prototype._removeTile.call(this, key);
+    },
+  });
+
+  return new (CsrtGridLayer as unknown as new (options?: L.GridLayerOptions) => L.GridLayer)({
+    pane: CSRT21_PANE_NAME,
+    minZoom: 19,
+    maxZoom: 22,
+    minNativeZoom: CSRT21_NATIVE_ZOOM,
+    maxNativeZoom: CSRT21_NATIVE_ZOOM,
+    zIndex: 3,
+    keepBuffer: 2,
+    updateWhenZooming: false,
+  });
+};
 
 // Konfigurasi sumber <iframe> Ketentuan ITBX per sub-layer RDTR
 const RDTR_ITBX_IFRAME_CONFIG = {
@@ -430,6 +616,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
   const [selectedBasemap, setSelectedBasemap] = useState<'osm' | 'satelit' | 'csrt2021' | 'topo'>('osm');
   const [currentZoom, setCurrentZoom] = useState<number>(11);
   const [isZoomingToCsrt, setIsZoomingToCsrt] = useState<boolean>(false);
+  const [csrtLoadingTiles, setCsrtLoadingTiles] = useState<number>(0);
+  const [csrtTileError, setCsrtTileError] = useState<string | null>(null);
+  const csrtLoadingCountRef = useRef<number>(0);
 
   // Layer Controls State (Administrasi: Batas Desa & Label Nama Desa)
   const [showAdministrasi, setShowAdministrasi] = useState<boolean>(true);
@@ -790,10 +979,19 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     tileLayerRef.current = tileLayer;
     basemapLayersRef.current = [tileLayer];
 
+    // Pane khusus untuk layer CSRT21 (di atas tilePane default, di bawah overlay RTRW/RDTR & analisis)
+    ensureCsrt21Pane(map);
+
     // Pantau level zoom lewat zoomend tanpa mengganggu listener peta yang sudah ada
     const handleZoomChange = () => {
       if (!isActive || !isMapAlive(map)) return;
-      setCurrentZoom(map.getZoom());
+      const nextZoom = map.getZoom();
+      setCurrentZoom(nextZoom);
+      if (nextZoom < 19) {
+        csrtLoadingCountRef.current = 0;
+        setCsrtLoadingTiles(0);
+        setCsrtTileError(null);
+      }
     };
     setCurrentZoom(map.getZoom());
     map.on('zoomend', handleZoomChange);
@@ -2022,6 +2220,9 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
       }
       tileLayerRef.current = null;
     }
+    csrtLoadingCountRef.current = 0;
+    setCsrtLoadingTiles(0);
+    setCsrtTileError(null);
   };
 
   // Change Basemap
@@ -2034,19 +2235,16 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
     clearBasemapLayers(map);
 
     if (type === 'csrt2021') {
-      // Pastikan global L tersedia karena pmtiles.leafletRasterLayer memanggil L.GridLayer.extend secara global
-      if (typeof window !== 'undefined' && !(window as unknown as { L?: typeof L }).L) {
-        (window as unknown as { L?: typeof L }).L = L;
-      }
+      ensureCsrt21Pane(map);
 
-      // a. Satelit Umum Utama (minZoom: 9, maxZoom: 18)
+      // a. Satelit Umum Utama (minZoom: 9, maxZoom: 18) di tilePane (zIndex: 200)
       const satelitUtama = L.tileLayer(ESRI_WORLD_IMAGERY_URL, {
         minZoom: 9,
         maxZoom: 18,
         zIndex: 1,
       }).addTo(map);
 
-      // b. Satelit Umum Fallback (minZoom: 19, maxZoom: 22, maxNativeZoom: 18)
+      // b. Satelit Umum Fallback (minZoom: 19, maxZoom: 22, maxNativeZoom: 18) di tilePane (zIndex: 200)
       const satelitFallback = L.tileLayer(ESRI_WORLD_IMAGERY_URL, {
         minZoom: 19,
         maxZoom: 22,
@@ -2054,16 +2252,21 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
         zIndex: 2,
       }).addTo(map);
 
-      // c. Citra CSRT21 PMTiles (minZoom: 19, maxZoom: 22, minNativeZoom: 19, maxNativeZoom: 19)
+      // c. Custom PMTiles GridLayer CSRT21 dengan MIME image/jpeg eksplisit di csrt21Pane (zIndex: 205)
       const p = getCsrt21Pmtiles();
-      const csrtLayer = pmtiles.leafletRasterLayer(p, {
-        minZoom: 19,
-        maxZoom: 22,
-        minNativeZoom: 19,
-        maxNativeZoom: 19,
-        zIndex: 3,
-      }) as L.Layer;
-      csrtLayer.addTo(map);
+      const csrtLayer = createCsrt21PmtilesLayer(p, {
+        onLoadingStart: () => {
+          csrtLoadingCountRef.current += 1;
+          setCsrtLoadingTiles(csrtLoadingCountRef.current);
+        },
+        onLoadingEnd: () => {
+          csrtLoadingCountRef.current = Math.max(0, csrtLoadingCountRef.current - 1);
+          setCsrtLoadingTiles(csrtLoadingCountRef.current);
+        },
+        onError: (msg) => {
+          setCsrtTileError(msg);
+        },
+      }).addTo(map);
 
       basemapLayersRef.current = [satelitUtama, satelitFallback, csrtLayer];
       tileLayerRef.current = satelitUtama;
@@ -2874,16 +3077,37 @@ export const CekItrPage: React.FC<CekItrPageProps> = ({
               Z{currentZoom}
             </span>
             <span
+              title={currentZoom >= 19 && csrtTileError ? csrtTileError : undefined}
               className={`inline-flex items-center gap-1.5 text-[10px] font-semibold ${
-                currentZoom >= 19 ? 'text-emerald-700' : 'text-slate-600'
+                currentZoom < 19
+                  ? 'text-slate-600'
+                  : csrtLoadingTiles > 0
+                  ? 'text-blue-700'
+                  : csrtTileError
+                  ? 'text-rose-700'
+                  : 'text-emerald-700'
               }`}
             >
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  currentZoom >= 19 ? 'bg-emerald-500' : 'bg-amber-500'
-                }`}
-              />
-              {currentZoom >= 19 ? 'CSRT21 Aktif' : 'Satelit Umum'}
+              {currentZoom >= 19 && csrtLoadingTiles > 0 ? (
+                <Loader2 className="w-3 h-3 animate-spin shrink-0 text-blue-600" />
+              ) : (
+                <span
+                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                    currentZoom < 19
+                      ? 'bg-amber-500'
+                      : csrtTileError
+                      ? 'bg-rose-500'
+                      : 'bg-emerald-500'
+                  }`}
+                />
+              )}
+              {currentZoom < 19
+                ? 'Satelit Umum'
+                : csrtLoadingTiles > 0
+                ? 'Memuat CSRT21...'
+                : csrtTileError
+                ? 'Gagal memuat CSRT21'
+                : 'CSRT21 Aktif'}
             </span>
             <button
               type="button"
